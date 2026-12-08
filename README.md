@@ -2,6 +2,17 @@
 
 # [简体中文](README_CN.md) 
 
+## Update 2026-DEC-08 — H3 Projects and Segmented Runs
+
+- Added local projects with version and compiled-prompt history; saving archives the entire asset library, including unused references.
+- Added independent shot-boundary queueing: target 15 seconds, up to 18 seconds when needed, with separate outputs and no automatic merge. Split individual shots longer than 18 seconds first; seamless continuity is not guaranteed.
+- Added a landscape 16:9 Director workspace with 2:4:4 columns, larger fonts, asset search/filtering, pagination, adjustable thumbnails, and collapsed advanced reference controls.
+- Added per-shot LoRA trigger words and 38 lighting presets in six groups, retaining automatic and custom settings.
+- Prioritized storyboard/keyframe references, then scene/composition images, while retaining effective-prompt-only reference conditioning.
+- Removed implicit speech requests from legacy performance defaults and clarified that visual and music directions are not spoken text. These are prompt constraints, not guaranteed model behavior.
+
+Restart ComfyUI and hard-refresh the browser. See the [H3 Director guide](MINIMAX_H3_DIRECTOR.md).
+
 An automated long-video segment queue runner focused on ComfyUI core WanAnimate workflows, supporting segmented generation, transition injection, auto scene switching, breakpoint resuming, auto merging, and audio sync.
 
 ## Update 2026-SEP-15 — Director Reliability, Native SAM3, and WAN ANI 2

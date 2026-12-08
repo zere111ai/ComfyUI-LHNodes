@@ -220,10 +220,44 @@ const SHOT_PRESETS = {
         ["clean product hero composition", "产品英雄构图"], ["balanced two-subject composition", "双主体平衡构图"],
     ],
     lighting: [
-        ["soft natural daylight", "柔和自然日光"], ["warm golden-hour sunlight", "暖色黄金时刻阳光"], ["overcast diffused light", "阴天漫射光"],
-        ["high-key commercial lighting", "高调商业灯光"], ["low-key cinematic lighting", "低调电影灯光"], ["dramatic side lighting", "戏剧性侧光"],
-        ["soft studio key light with subtle rim light", "柔和棚拍主光与轮廓光"], ["neon practical lighting", "霓虹实景灯光"],
-        ["motivated interior practical lighting", "室内动机光"], ["silhouette backlighting", "逆光剪影"],
+        ["three-point lighting with key, fill and backlight", "三点布光", "roles"],
+        ["key light establishing the dominant light direction", "主光", "roles"],
+        ["fill light gently lifting the key-light shadows", "补光", "roles"],
+        ["backlight separating the subject from the background", "逆光／背光", "roles"],
+        ["rim light tracing a narrow luminous contour", "轮廓光", "roles"],
+        ["kicker light grazing the rear-side cheek and jaw", "轮廓侧光", "roles"],
+        ["hair light separating hair from the background", "头发光", "roles"],
+        ["eye light adding subtle catchlights", "眼神光", "roles"],
+        ["high-key lighting with low shadow contrast", "高调布光", "tone"],
+        ["low-key lighting with selective pools of brightness", "低调布光", "tone"],
+        ["chiaroscuro lighting sculpting forms against darkness", "明暗对照法", "tone"],
+        ["silhouette lighting exposing for the bright background", "剪影布光", "tone"],
+        ["Rembrandt lighting with a lit triangle on the shadow-side cheek", "伦勃朗光", "portrait"],
+        ["butterfly lighting with a centered shadow below the nose", "蝴蝶光", "portrait"],
+        ["loop lighting with a small detached nose shadow", "环形光／鼻影光（Loop，非环形灯）", "portrait"],
+        ["split lighting dividing the face into light and shadow", "分割光／阴阳光", "portrait"],
+        ["short lighting illuminating the face side turned away from camera", "窄光", "portrait"],
+        ["broad lighting illuminating the face side turned toward camera", "宽光", "portrait"],
+        ["hard light with sharply defined shadow edges", "硬光", "direction"],
+        ["soft light with gradual shadow transitions", "柔光", "direction"],
+        ["side lighting emphasizing surface relief", "侧光", "direction"],
+        ["top light casting downward facial shadows", "顶光", "direction"],
+        ["underlighting casting upward facial shadows", "底光", "direction"],
+        ["cross lighting from opposing sides", "交叉布光", "direction"],
+        ["motivated lighting consistent with the scene's sources", "动机光源", "sources"],
+        ["practical lighting from visible in-scene fixtures", "实景光源", "sources"],
+        ["available light using the location's existing illumination", "现场光／自然可用光", "sources"],
+        ["bounce light reflected from nearby surfaces", "反射光／反光板补光", "sources"],
+        ["window light with directional falloff into the room", "窗光", "sources"],
+        ["candlelight with warm localized flicker", "烛光", "sources"],
+        ["neon lighting with localized colored illumination", "霓虹光", "sources"],
+        ["golden-hour lighting with low warm sunlight", "黄金时刻", "effects"],
+        ["blue-hour lighting with cool twilight ambience", "蓝调时刻", "effects"],
+        ["dappled light with irregular patches of illumination", "碎光／斑驳光", "effects"],
+        ["gobo lighting projecting shaped shadow patterns", "Gobo图案光", "effects"],
+        ["volumetric lighting with visible shafts through haze", "体积光", "effects"],
+        ["cameo lighting isolating the subject against black", "浮雕光／黑底人物光", "effects"],
+        ["spotlight concentrating illumination on a selected area", "聚光灯", "effects"],
     ],
     motionPace: [
         ["still and restrained motion", "静态克制"], ["slow deliberate motion", "缓慢明确"], ["natural real-time motion", "自然实时"],
@@ -409,13 +443,13 @@ function defaultShot(duration, start = 0, index = 1) {
         ambience: "", music: "", sfx: "",
         cameraAuto: false, audioAuto: false, transitionAuto: false,
         transition: "cut", continuity: "", referenceIds: [],
-        promptOverrideEnabled: false, promptOverride: "",
+        promptOverrideEnabled: false, promptOverride: "", loraTriggers: "",
         directionMode: index === 1 ? "master" : "inherit", directionOverrides: {},
     };
 }
 
 function emptyPlan(duration) {
-    return { version: VERSION, kind: KIND, duration, settings: { promptMode: "director", snap: 0.1, uiLanguage: "zh", uiFontSize: 12, uiMode: "director" }, global: defaultGlobal(), references: [], shots: [] };
+    return { version: VERSION, kind: KIND, duration, settings: { promptMode: "director", snap: 0.1, uiLanguage: "zh", uiFontSize: 24, uiMode: "director" }, global: defaultGlobal(), references: [], shots: [] };
 }
 
 function defaultEdit() {
@@ -428,7 +462,7 @@ function normalizeData(raw, duration) {
     const plan = emptyPlan(duration);
     if (!raw || typeof raw !== "object") return plan;
     plan.settings = { ...plan.settings, ...(raw.settings || {}) };
-    plan.settings.uiFontSize = clamp(Number(plan.settings.uiFontSize || 12), 10, 18);
+    plan.settings.uiFontSize = clamp(Number(plan.settings.uiFontSize || 24), 10, 36);
     plan.settings.uiMode = ["simple", "edit"].includes(plan.settings.uiMode) ? plan.settings.uiMode : "director";
     plan.edit = { ...defaultEdit(), ...(raw.edit || {}) };
     plan.edit.replacements = Array.isArray(plan.edit.replacements) ? plan.edit.replacements.filter((row) => row && typeof row === "object").map((row) => ({ ...row, id: row.id || makeId("replacement") })) : [];
@@ -437,8 +471,10 @@ function normalizeData(raw, duration) {
     plan.global = { ...plan.global, ...(raw.global || {}) };
     if (plan.global.audioRules === "Generate clean synchronized stereo audio. Keep dialogue intelligible.") plan.global.audioRules = defaultGlobal().audioRules;
     if (plan.global.audioRules === "Natural synchronized stereo ambience and physical sounds support the visible action.") plan.global.audioRules = defaultGlobal().audioRules;
+    if (plan.global.audioRules === "Generate clean dialogue with precise natural lip sync and subtle room tone. No narrator or overlapping speech.") plan.global.audioRules = defaultGlobal().audioRules;
     if (plan.global.musicRules === "Use music only when requested and keep it subordinate to dialogue.") plan.global.musicRules = "N/A";
     if ([
+        "A clean performance space with an unobstructed view of the speaker's face.",
         "Construct each shot from its explicitly described subjects, environment, actions, camera direction, and reference relationships. Do not assume an unstated genre, performer, or location.",
         "Stage the explicitly described setting so the active speakers and their facial performances remain readable. Preserve clear spatial relationships between all characters.",
         "Treat the explicitly described environment, location, object, atmosphere, weather, or visual event as the primary subject. Do not introduce a foreground performer unless explicitly requested.",
@@ -581,8 +617,8 @@ function presetPlan(name, duration) {
         Object.assign(c, { title: "Result", subjects: "@Character, @Environment", action: "The final shot shows the result of the action and @Character's reaction in a resolved closing composition.", cameraAuto: true });
         plan.shots = [a, b, c];
     } else if (name === "performance") {
-        plan.global.scene = "A clean performance space with an unobstructed view of the speaker's face.";
-        plan.global.audioRules = "Generate clean dialogue with precise natural lip sync and subtle room tone. No narrator or overlapping speech.";
+        plan.global.scene = "";
+        plan.global.audioRules = "Only explicitly requested dialogue is spoken, with natural lip sync. Shots without dialogue or narration have no generated speech.";
         const image = defaultReference(duration, "image", 1);
         Object.assign(image, { name: "Performer", subject: "main performer", purpose: "identity", fidelity: "strict", notes: "Preserve face, hair, wardrobe, proportions, and distinctive details." });
         const audio = defaultReference(duration, "audio", 2);
@@ -689,7 +725,7 @@ class DirectorUI {
 
     setDuration(value) {
         const previous = Math.max(0.01, Number(this.data.duration || this.durationWidget?.value || 5));
-        const duration = clamp(Number(value || previous), 0.01, 60);
+        const duration = Math.max(0.01, Number(value || previous));
         if (this.durationWidget) this.durationWidget.value = duration;
         this.data.duration = duration;
         for (const item of [...this.data.references, ...this.data.shots]) {
@@ -749,6 +785,19 @@ class DirectorUI {
         this.layoutFrame = requestAnimationFrame(() => {
             const panel = this.host.querySelector(".h3d");
             if (!panel || !this.uiWidget) return;
+            if (this.data.settings.uiMode === "director" && this.tab === "timeline") {
+                const width = Math.max(1600, this.node.size?.[0] || 0);
+                this.uiWidget.computeSize = (value) => [value, 0];
+                const overhead = this.node.computeSize?.()[1] || 170;
+                const height = Math.max(Math.round(width * 9 / 16), overhead + 560);
+                const uiHeight = height - overhead;
+                panel.style.height = `${uiHeight - 6}px`;
+                panel.classList.add("h3d-landscape");
+                this.uiWidget.computeSize = (value) => [value, uiHeight];
+                if (Math.abs(this.node.size[0] - width) > 2 || Math.abs(this.node.size[1] - height) > 2) this.node.setSize?.([width, height]);
+                this.node.graph?.setDirtyCanvas(true, true);
+                return;
+            }
             const uiHeight = Math.max(680, Math.ceil(panel.scrollHeight + 6));
             this.uiWidget.computeSize = (width) => [width, uiHeight];
             const computed = this.node.computeSize?.() || [this.node.size?.[0] || 1200, uiHeight + 170];
@@ -766,6 +815,167 @@ class DirectorUI {
         const target = widget(this.node, "director_data");
         if (target) target.value = JSON.stringify(this.data);
         this.node.setDirtyCanvas(true, true);
+    }
+
+    async projectRequest(payload) {
+        const response = await api.fetchApi("/lh/minimax_h3_director/projects", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Project request failed (${response.status})`);
+        return result;
+    }
+
+    async runSegments() {
+        if (this.segmentBusy) return;
+        this.segmentBusy = true;
+        let submitted = 0;
+        try {
+            this.write();
+            const response = await api.fetchApi("/lh/minimax_h3_director/segments", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ base_prompt: this.basePromptWidget?.value || "", duration: this.duration(), director_data: this.data }),
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Segmentation failed");
+            const summary = result.segments.map((part) => `${part.index}. ${part.start}–${part.end}s (${part.duration}s) · ${part.shot_titles.join(" / ")}`).join("\n");
+            if (!window.confirm(`分段方案 / Segment plan:\n${summary}\n\n将分别排队生成，不合并。各段独立，不能保证无缝连续。\n原时间线不变；外部完整提示词中的手写时间不会自动改写。\nQueue these independent clips?`)) return;
+            const graph = await app.graphToPrompt();
+            const id = String(this.node.id);
+            if (!graph.output[id]) throw new Error("Director is bypassed, muted or disconnected from output nodes.");
+            const dependent = new Set([id]);
+            let changed = true;
+            while (changed) {
+                changed = false;
+                for (const [key, node] of Object.entries(graph.output)) {
+                    if (!dependent.has(key) && Object.values(node.inputs || {}).some((value) => Array.isArray(value) && dependent.has(String(value[0])))) {
+                        dependent.add(key); changed = true;
+                    }
+                }
+            }
+            const included = new Set();
+            const collect = (key) => {
+                if (included.has(key) || !graph.output[key]) return;
+                included.add(key);
+                for (const value of Object.values(graph.output[key].inputs || {})) {
+                    if (Array.isArray(value) && value.length === 2) collect(String(value[0]));
+                }
+            };
+            for (const key of dependent) collect(key);
+            const batchId = Date.now().toString(36);
+            for (const part of result.segments) {
+                const output = JSON.parse(JSON.stringify(Object.fromEntries([...included].map((key) => [key, graph.output[key]]))));
+                output[id].inputs.director_data = JSON.stringify(part.director_data);
+                output[id].inputs.duration_seconds = part.duration;
+                for (const key of dependent) {
+                    const inputs = output[key]?.inputs;
+                    if (typeof inputs?.filename_prefix === "string") inputs.filename_prefix += `_${batchId}_seg${String(part.index).padStart(3, "0")}`;
+                }
+                const workflow = JSON.parse(JSON.stringify(graph.workflow));
+                const stored = workflow.nodes?.find((node) => String(node.id) === id);
+                if (stored) {
+                    stored.widgets_values[0] = part.duration;
+                    stored.widgets_values[2] = JSON.stringify(part.director_data);
+                    if (stored.widgets_values_named) {
+                        stored.widgets_values_named.duration_seconds = part.duration;
+                        stored.widgets_values_named.director_data = JSON.stringify(part.director_data);
+                    }
+                }
+                const queued = await api.fetchApi("/prompt", { method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ client_id: api.clientId, prompt: output, extra_data: { extra_pnginfo: { workflow, h3_segment: { index: part.index, start: part.start, end: part.end } } } }),
+                });
+                const reply = await queued.json();
+                if (!queued.ok || !reply.prompt_id) throw new Error(JSON.stringify(reply.error || reply.node_errors || reply));
+                submitted++;
+                this.status = `Segments queued: ${submitted}/${result.segments.length}`;
+            }
+            window.alert(`已加入队列 ${submitted} 个独立片段。\nQueued ${submitted} independent clips.`);
+        } catch (error) { window.alert(`已提交 / Already queued: ${submitted}\n${error.message}`); }
+        finally { this.segmentBusy = false; this.render(); }
+    }
+
+    async saveProject(asNew = false) {
+        if (this.projectBusy) return;
+        const current = asNew ? null : this.node.properties?.h3Project;
+        const name = current?.name || window.prompt(this.isChinese() ? "项目名称（保存当前导演台内容）" : "Project name (save current Director)");
+        if (!name?.trim()) return;
+        this.projectBusy = true;
+        try {
+            this.write();
+            const saved = await this.projectRequest({ action: "save", id: current?.id, revision: current?.revision || "", name,
+                director_data: this.data, base_prompt: this.basePromptWidget?.value || "", duration: this.duration(),
+                node_settings: Object.fromEntries(["width", "height", "ref_image_size"].map((key) => [key, widget(this.node, key)?.value])),
+            });
+            this.node.properties ||= {};
+            this.node.properties.h3Project = { id: saved.id, name: saved.name, revision: saved.revision };
+            this.status = `${this.isChinese() ? "项目已保存" : "Project saved"}: ${saved.name} · v${Number(saved.revision)}`;
+            if (saved.missing_media.length) window.alert(`${this.isChinese() ? "项目已保存，但以下素材文件缺失：" : "Saved with missing media:"}\n${saved.missing_media.join("\n")}`);
+            this.write();
+        } catch (error) { window.alert(error.message); }
+        finally { this.projectBusy = false; this.render(); }
+    }
+
+    async browseProjects(history = false) {
+        if (this.projectBusy) return;
+        const project = this.node.properties?.h3Project;
+        if (history && !project) { window.alert(this.isChinese() ? "请先保存项目。" : "Save a project first."); return; }
+        this.previewModal?.remove();
+        const modal = document.createElement("div");
+        modal.className = "h3d-preview-modal";
+        modal.innerHTML = `<div class="h3d-preview-dialog"><div class="h3d-preview-head"><b>${history ? "项目版本 / Prompt history" : "本地项目 / Local projects"}</b><span class="h3d-spacer"></span><button data-close>关闭 / Close</button></div><div data-project-list style="overflow:auto;flex:1">Loading…</div><pre data-project-prompt hidden></pre></div>`;
+        const close = () => { modal.remove(); if (this.previewModal === modal) this.previewModal = null; };
+        modal.querySelector("[data-close]").onclick = close;
+        document.body.append(modal);
+        this.previewModal = modal;
+        const list = modal.querySelector("[data-project-list]");
+        try {
+            const records = await this.projectRequest({ action: history ? "history" : "list", id: project?.id });
+            list.textContent = records.length ? "" : "暂无保存项目 / No saved projects";
+            for (const record of records) {
+                const row = document.createElement("div");
+                row.style.cssText = "display:flex;gap:10px;align-items:center;padding:12px;border-bottom:1px solid #394656";
+                const label = document.createElement("span");
+                label.style.flex = "1";
+                label.textContent = `${record.name} · v${Number(record.revision)} · ${new Date(record.saved_at).toLocaleString()}`;
+                const load = document.createElement("button");
+                load.textContent = "载入 / Load";
+                const preview = document.createElement("button");
+                preview.textContent = "提示词 / Prompt";
+                const fetchRecord = () => this.projectRequest({ action: "load", id: history ? project.id : record.id, revision: record.revision });
+                preview.onclick = async () => {
+                    try {
+                        const saved = await fetchRecord();
+                        const area = modal.querySelector("[data-project-prompt]");
+                        area.hidden = false;
+                        area.textContent = saved.compiled_prompt;
+                    } catch (error) { window.alert(error.message); }
+                };
+                load.onclick = async () => {
+                    if (!window.confirm("载入将替换当前导演台的未保存内容，请先保存。继续？\nReplace current unsaved Director contents?")) return;
+                    load.disabled = true;
+                    try {
+                        const saved = await fetchRecord();
+                        this.data = normalizeData(saved.director_data, saved.duration);
+                        if (this.durationWidget) this.durationWidget.value = saved.duration;
+                        if (this.basePromptWidget) this.basePromptWidget.value = saved.base_prompt;
+                        for (const [key, value] of Object.entries(saved.node_settings || {})) {
+                            const target = widget(this.node, key);
+                            if (target && value != null) target.value = value;
+                        }
+                        this.node.properties ||= {};
+                        this.node.properties.h3Project = { id: saved.id, name: saved.name, revision: saved.latest_revision };
+                        this.selection = this.data.shots[0] ? { kind: "shot", id: this.data.shots[0].id } : null;
+                        this.activeShotId = this.data.shots[0]?.id || null;
+                        this.activeRefId = this.data.references[0]?.id || null;
+                        this.libraryFilter = ""; this.librarySearch = ""; this.libraryPage = 0;
+                        this.status = `Loaded ${saved.name} · v${Number(saved.revision)}`;
+                        this.write(); close(); this.render();
+                    } catch (error) { window.alert(error.message); }
+                    finally { load.disabled = false; }
+                };
+                row.append(label, preview, load); list.append(row);
+            }
+        } catch (error) { list.textContent = error.message; }
     }
 
     find(kind, id) {
@@ -799,9 +1009,9 @@ class DirectorUI {
 
     shotPromptSources(shot) {
         const sources = [];
-        const visualFields = ["title", "subjects", "action", "expression"];
+        const visualFields = ["title", "subjects", "action", "expression", "loraTriggers"];
         const cameraFields = ["shotType", "lens", "depth", "camera", "cameraAngle", "composition", "lighting", "motionPace", "shotRelation", "focusMode", "focusTarget", "cameraSpeed", "cameraAmplitude", "cameraStability", "cameraTarget"];
-        if (shot.promptOverrideEnabled && shot.promptOverride) return [shot.title, shot.promptOverride].filter(Boolean).map(String);
+        if (shot.promptOverrideEnabled && shot.promptOverride) return [shot.title, shot.loraTriggers, shot.promptOverride].filter(Boolean).map(String);
         sources.push(...visualFields.map((field) => shot[field] || ""));
         if (!shot.cameraAuto) sources.push(...cameraFields.map((field) => shot[field] || ""));
         if (shot.dialogue) sources.push(shot.speaker, shot.voice, shot.dialogue);
@@ -974,6 +1184,13 @@ class DirectorUI {
                     }
                     if (!ref) {
                         ref = defaultReference(this.duration(), type, this.data.references.length + 1);
+                        if (PURPOSES.includes(this.libraryFilter)) {
+                            const audioPurpose = ["voice", "music", "sfx"].includes(this.libraryFilter);
+                            if (audioPurpose === (type === "audio")) {
+                                ref.purpose = this.libraryFilter;
+                                if (type === "audio") ref.audioRoles = ref.purpose === "voice" ? ["voice_timbre", "voice_delivery"] : ref.purpose === "music" ? ["music_style"] : ["sound_effect"];
+                            }
+                        }
                         this.data.references.push(ref);
                     }
                     ref.type = type;
@@ -1243,6 +1460,9 @@ class DirectorUI {
     referencePresentation(refs = this.promptReferences()) {
         const enabled = refs;
         const images = enabled.filter((ref) => ref.type === "image");
+        const priority = (ref) => ["storyboard", "first_frame", "keyframe", "last_frame"].includes(ref.frameRole)
+            ? 0 : ["scene", "composition"].includes(ref.purpose) ? 1 : 2;
+        images.sort((a, b) => priority(a) - priority(b));
         const videos = enabled.filter((ref) => ref.type === "video" && ref.mediaMode !== "audio");
         const audioOnlyVideos = enabled.filter((ref) => ref.type === "video" && ref.mediaMode === "audio");
         const audios = enabled.filter((ref) => ref.type === "audio");
@@ -1359,6 +1579,11 @@ class DirectorUI {
     }
 
     sourceCard(ref) {
+        if (this.data.settings.uiMode === "director") {
+            const selected = this.activeRefId === ref.id || this.selection?.kind === "ref" && this.selection.id === ref.id;
+            return `<article class="h3d-source-card h3d-source-tile ${selected ? "selected" : ""}" data-source-card data-id="${esc(ref.id)}" draggable="true" title="@${esc(ref.name)} · ${esc(ref.type)} · ${esc(ref.purpose)}">
+                <div class="h3d-source-preview">${this.sourcePreview(ref)}</div><b class="h3d-tile-name">@${esc(ref.name)}</b><span class="h3d-tile-type">${esc(ref.type)}</span>${ref.sourcePath ? `<button class="h3d-tile-preview" data-action="preview-media" data-id="${esc(ref.id)}" title="Preview / 预览">⛶</button>` : ""}</article>`;
+        }
         const duration = Math.max(0, Number(ref.sourceDuration || 0));
         const start = clamp(Number(ref.trimStart || 0), 0, duration || 0);
         const end = clamp(Number(ref.trimEnd ?? duration), start, duration || start);
@@ -1379,10 +1604,18 @@ class DirectorUI {
     }
 
     sourceMediaStrip() {
-        const cards = this.data.references.map((ref) => this.sourceCard(ref)).join("");
+        const thumbnailSize = clamp(Number(this.data.settings.thumbnailSize || 220), 120, 360);
+        const query = (this.librarySearch || "").toLowerCase();
+        const refs = this.data.references.filter((ref) => (!this.libraryFilter || ref.purpose === this.libraryFilter)
+            && `${ref.name} ${ref.description || ""} ${ref.sourcePath || ""}`.toLowerCase().includes(query));
+        const pages = Math.max(1, Math.ceil(refs.length / 24));
+        this.libraryPage = clamp(this.libraryPage || 0, 0, pages - 1);
+        const cards = refs.slice(this.libraryPage * 24, (this.libraryPage + 1) * 24).map((ref) => this.sourceCard(ref)).join("");
         return `<section class="h3d-source-panel" data-drop-zone><div class="h3d-source-title"><b>Source Media</b><span>Upload / drop / paste real files · crop here affects decoded source only</span><span class="h3d-spacer"></span><em>${esc(this.status)}</em></div>
             <div class="h3d-source-buttons"><button data-action="upload-new" data-type="image">+ Image</button><button data-action="upload-new" data-type="video">+ Video</button><button data-action="upload-new" data-type="audio">+ Audio</button></div>
-            <div class="h3d-source-cards">${cards || '<div class="h3d-source-empty wide">Drop images, video, or audio here.</div>'}</div></section>`;
+            <div class="h3d-source-buttons"><select data-library-filter><option value="">全部素材 / All (${this.data.references.length})</option>${options(PURPOSES, this.libraryFilter, {identity:"人设 / Character",scene:"场景 / Scene",composition:"构图 / Composition",music:"BGM",voice:"语音 / Voice",sfx:"音效 / SFX"})}</select><input data-library-search placeholder="搜索素材 / Search assets" value="${esc(this.librarySearch || "")}"><button data-library-page="-1">◀</button><span>${this.libraryPage + 1} / ${pages} · ${refs.length}</span><button data-library-page="1">▶</button></div>
+            ${this.data.settings.uiMode === "director" ? `<label class="h3d-thumbnail-control">${this.isChinese() ? "缩略图大小" : "Thumbnail size"}<input type="range" data-thumbnail-size min="120" max="360" step="20" value="${thumbnailSize}"><output data-thumbnail-label>${thumbnailSize}px</output></label>` : ""}
+            <div class="h3d-source-cards" style="--h3d-thumbnail-size:${thumbnailSize}px">${cards || '<div class="h3d-source-empty wide">Drop images, video, or audio here.</div>'}</div></section>`;
     }
 
     startSourceTrim(event, refId, edge, bar) {
@@ -1488,6 +1721,7 @@ class DirectorUI {
             </section>`;
         return `<article class="h3d-simple-shot">
             <div class="h3d-simple-card-head"><b>Shot ${index + 1}</b><small>${esc(shot.title || "")}</small><span class="h3d-spacer"></span><label>Simple prompt source<select data-target="shot" data-id="${esc(shot.id)}" data-field="promptOverrideEnabled">${options([false, true], shot.promptOverrideEnabled === true, { false: "Structured simple fields", true: "External prompt override" })}</select></label><button class="danger" data-action="remove" data-kind="shot" data-id="${esc(shot.id)}">Delete</button></div>
+            ${this.input("shot", shot.id, "loraTriggers", this.isChinese() ? "LoRA 触发词（可选，不作为台词）" : "LoRA trigger words (optional, not spoken)", shot.loraTriggers || "", true, "text", "trigger_word, style_keyword")}
             ${override}
         </article>`;
     }
@@ -1557,13 +1791,11 @@ class DirectorUI {
         const playhead = clamp(this.playhead / this.timelineDuration() * 100, 0, 100);
         const activeShot = this.activeShot();
         const selected = this.selected();
-        const promptPanel = selected && this.selection.kind === "ref"
-            ? `<div class="h3d-inspector h3d-reference-prompt">${this.referenceInspector(selected)}</div>`
-            : activeShot ? this.shotPromptPane(activeShot) : `<div class="h3d-inspector h3d-empty">Select or add a Shot to edit its prompt.</div>`;
+        const promptPanel = activeShot ? this.shotPromptPane(activeShot) : `<div class="h3d-inspector h3d-empty">Select or add a Shot to edit its prompt.</div>`;
+        const selectedRef = selected && this.selection.kind === "ref" ? selected : this.find("ref", this.activeRefId);
         return `<div class="h3d-workspace">
             <aside class="h3d-camera-sound-zone">${activeShot ? this.shotSettingsPane(activeShot) : `<div class="h3d-shot-pane h3d-empty">Select or add a Shot.</div>`}</aside>
             <main class="h3d-work-main">
-                <section class="h3d-material-zone">${this.sourceMediaStrip()}</section>
                 <section class="h3d-timeline-zone">
                     <div class="h3d-tip"><b>Output direction timeline</b> — these ranges control prompt wording and shot structure, independently from source crop. Only references mentioned by an effective @alias are sent to H3; manually placed blocks are planning aids only.</div>
                     <div class="h3d-addbar">
@@ -1582,6 +1814,7 @@ class DirectorUI {
                 </section>
                 <section class="h3d-prompt-zone">${promptPanel}</section>
             </main>
+            <aside class="h3d-material-zone">${this.sourceMediaStrip()}<section class="h3d-inspector h3d-ref-detail"><b>${this.isChinese() ? "选中素材详情" : "Selected asset details"}</b>${selectedRef ? this.referenceInspector(selectedRef) : `<p>${this.isChinese() ? "点击上方缩略图查看详情" : "Select an asset above to view details"}</p>`}</section></aside>
         </div>`;
     }
 
@@ -1609,7 +1842,15 @@ class DirectorUI {
     presetInput(id, field, label, value, wide = false, placeholder = "") {
         value ||= "";
         const presets = SHOT_PRESETS[field === "transitionOut" ? "transition" : field] || [];
-        const presetOptions = presets.map(([preset, zh]) => `<option value="${esc(preset)}" ${preset === value ? "selected" : ""}>${esc(this.isChinese() ? `${zh} · ${preset}` : preset)}</option>`).join("");
+        const renderOption = ([preset, zh]) => `<option value="${esc(preset)}" ${preset === value ? "selected" : ""}>${esc(this.isChinese() ? `${zh} · ${preset}` : preset)}</option>`;
+        const lightingGroups = {
+            roles: ["光源职能与基础布光", "Light roles and setup"], tone: ["影调与明暗关系", "Tone and contrast"],
+            portrait: ["面部塑形", "Portrait patterns"], direction: ["光质与方向", "Quality and direction"],
+            sources: ["场景光源", "Scene sources"], effects: ["时段与效果", "Time of day and effects"],
+        };
+        const presetOptions = field === "lighting"
+            ? Object.entries(lightingGroups).map(([group, labels]) => `<optgroup label="${esc(labels[this.isChinese() ? 0 : 1])}">${presets.filter((item) => item[2] === group).map(renderOption).join("")}</optgroup>`).join("")
+            : presets.map(renderOption).join("");
         const customLens = Boolean(value) && !presets.some(([preset]) => preset === value);
         const customOption = `<option value="__custom__" ${customLens ? "selected" : ""}>${this.isChinese() ? "自定义／编辑…" : "Custom / edit…"}</option>`;
         return `<label class="h3d-preset-field ${wide ? "wide" : ""}">${label}<div class="h3d-preset-control">
@@ -1905,7 +2146,6 @@ class DirectorUI {
                 <div class="h3d-audio-title"><b>Audio roles</b><small>One asset may serve several roles; the compiler writes them as one natural definition.</small></div>
                 <div class="h3d-grid">
                     <label>Audio use<select data-target="ref" data-id="${esc(ref.id)}" data-field="audioMode">${options(AUDIO_MODES, ref.audioMode, { reference: "Audio reference", reuse: "Audio reuse" })}</select></label>
-                    <label>Audio retention<select data-target="ref" data-id="${esc(ref.id)}" data-field="audioRetention">${options(audioRetentionOptions, ref.audioRetention)}</select></label>
                     <label>Target speaker subject<select data-target="ref" data-id="${esc(ref.id)}" data-field="speakerRefId">${speakerOptions}</select></label>
                     ${this.input("ref", ref.id, "speakerDescription", "Stable voice description", ref.speakerDescription, false, "text", "calm adult narrator")}
                     <div class="h3d-audio-roles wide"><b>Audio roles</b>${audioRoleChecks}</div>
@@ -1916,16 +2156,22 @@ class DirectorUI {
         return `<div class="h3d-inspector-head"><strong>Reference · @${esc(ref.name)}</strong><span class="h3d-spacer"></span><button class="danger" data-action="remove" data-kind="ref" data-id="${esc(ref.id)}">Delete</button></div>
             <div class="h3d-media-row"><b>Source:</b><code title="${esc(ref.sourcePath)}">${esc(sourceName)}</code><span class="h3d-spacer"></span><button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${ref.type}">${ref.sourcePath ? "Replace" : "Attach file"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button><button class="danger" data-action="clear-media" data-id="${esc(ref.id)}">Delete</button>` : ""}</div>
             <div class="h3d-grid">
-                <label>Enabled<select data-target="ref" data-id="${esc(ref.id)}" data-field="enabled">${options([true, false], ref.enabled !== false, { true: "On", false: "Off" })}</select></label>
                 ${this.input("ref", ref.id, "name", "Name / @alias", ref.name)}
-                <label>Media type<select data-target="ref" data-id="${esc(ref.id)}" data-field="type">${options(REF_TYPES, ref.type)}</select></label>
                 <label>Purpose<select data-target="ref" data-id="${esc(ref.id)}" data-field="purpose">${options(PURPOSES, ref.purpose)}</select></label>
                 ${hasVisual ? `<label>Asset role<select data-target="ref" data-id="${esc(ref.id)}" data-field="frameRole">${options(frameRoles, frameRoles.includes(ref.frameRole) ? ref.frameRole : "reference", frameRoleLabels)}</select></label>` : ""}
+                ${hasVisual ? this.textarea("ref", ref.id, "description", "Subject description / visible content", ref.description, "Describe the reusable person, animal, object, scene, clothing, effect, style, action, expression, or pose visible in this asset.") : ""}
+                ${audioControls}
+            </div>
+            <details class="h3d-reference-advanced" data-fold="${esc(ref.id)}:reference-advanced"${this.sectionOpen(ref, "reference-advanced")}>
+                <summary>${this.isChinese() ? "高级选项（通常无需修改）" : "Advanced options (usually unchanged)"}${ref.enabled === false ? (this.isChinese() ? " · 已停用" : " · Disabled") : ""}</summary>
+                <div class="h3d-grid">
+                <label>Enabled<select data-target="ref" data-id="${esc(ref.id)}" data-field="enabled">${options([true, false], ref.enabled !== false, { true: "On", false: "Off" })}</select></label>
+                <label>Media type<select data-target="ref" data-id="${esc(ref.id)}" data-field="type">${options(REF_TYPES, ref.type)}</select></label>
                 ${hasVisual ? `<label>Relationship<select data-target="ref" data-id="${esc(ref.id)}" data-field="mode">${options(MODES, ref.mode)}</select></label>` : ""}
                 <label>Fidelity<select data-target="ref" data-id="${esc(ref.id)}" data-field="fidelity">${options(FIDELITIES, ref.fidelity)}</select></label>
                 ${hasVisual ? `<label>Retention marker<select data-target="ref" data-id="${esc(ref.id)}" data-field="retention">${options(VISUAL_RETENTIONS, ref.retention)}</select></label>` : ""}
-                ${hasVisual ? this.input("ref", ref.id, "subject", "Subject / target", ref.subject, false, "text", "main character / product / scene") : ""}
-                ${hasVisual ? this.textarea("ref", ref.id, "description", "Subject description / visible content", ref.description, "Describe the reusable person, animal, object, scene, clothing, effect, style, action, expression, or pose visible in this asset.") : ""}
+                ${hasVisual ? this.input("ref", ref.id, "subject", this.isChinese() ? "关联主体（可选）" : "Linked subject (optional)", ref.subject, false, "text", "main character / product / scene") : ""}
+                ${hasAudio ? `<label>Audio retention<select data-target="ref" data-id="${esc(ref.id)}" data-field="audioRetention">${options(audioRetentionOptions, ref.audioRetention)}</select></label>` : ""}
                 ${this.input("ref", ref.id, "start", "Prompt start (s)", ref.start, false, "number")}
                 ${this.input("ref", ref.id, "end", "Prompt end (s)", ref.end, false, "number")}
                 ${ref.type !== "image" ? this.input("ref", ref.id, "trimStart", "Source crop start (s)", ref.trimStart, false, "number") : ""}
@@ -1933,9 +2179,9 @@ class DirectorUI {
                 ${ref.type === "video" ? `<label>Video streams<select data-target="ref" data-id="${esc(ref.id)}" data-field="mediaMode">${options(MEDIA_MODES, ref.mediaMode, { video: "V · picture only", audio: "A · embedded audio only", video_audio: "V+A · picture + soundtrack" })}</select></label>` : ""}
                 ${ref.type === "video" && ref.mediaMode === "video_audio" ? `<div class="h3d-attached wide"><b>Paired soundtrack:</b> ${esc(ref.attachedAudioPath ? ref.attachedAudioPath.split("/").pop() : "embedded video audio")}<span class="h3d-spacer"></span><button data-action="attach-audio" data-id="${esc(ref.id)}">${ref.attachedAudioPath ? "Replace audio" : "Use external audio"}</button>${ref.attachedAudioPath ? `<button data-action="clear-attached" data-id="${esc(ref.id)}">Use embedded</button>` : ""}<small>Prompt alias: @${esc(ref.name)}_Audio</small></div>` : ""}
                 ${ref.type === "audio" ? `<label>Audio routing<select data-target="ref" data-id="${esc(ref.id)}" data-field="pairedVideoId">${pairOptions}</select></label>` : ""}
-                ${audioControls}
                 ${hasVisual ? this.textarea("ref", ref.id, "notes", "Reference instruction", ref.notes, "State exactly what to preserve, borrow, transform, replace, or ignore.") : ""}
-            </div>`;
+                </div>
+            </details>`;
     }
 
     directorEditor(shot) {
@@ -2075,6 +2321,7 @@ class DirectorUI {
         return `<section class="h3d-shot-pane h3d-shot-prompts">
             <div class="h3d-pane-title"><b>Prompt fields</b><small>Type @ in a text field to choose a named reference.</small><span class="h3d-spacer"></span><button data-action="preview-prompt">Preview compiled prompt</button></div>
             <label class="h3d-prompt-source">Shot prompt source<select data-target="shot" data-id="${esc(shot.id)}" data-field="promptOverrideEnabled">${options([false, true], shot.promptOverrideEnabled === true, { false: "Director fields", true: "External prompt override" })}</select></label>
+            ${this.input("shot", shot.id, "loraTriggers", this.isChinese() ? "LoRA 触发词（可选，不作为台词）" : "LoRA trigger words (optional, not spoken)", shot.loraTriggers || "", true, "text", "trigger_word, style_keyword")}
             ${promptFields}
             ${this.directorEditor(shot)}
         </section>`;
@@ -2116,6 +2363,29 @@ class DirectorUI {
     }
 
     bind() {
+        this.host.querySelector("[data-thumbnail-size]")?.addEventListener("input", (event) => {
+            const size = clamp(Number(event.target.value), 120, 360);
+            this.data.settings.thumbnailSize = size;
+            this.host.querySelector(".h3d-source-cards")?.style.setProperty("--h3d-thumbnail-size", `${size}px`);
+            const label = this.host.querySelector("[data-thumbnail-label]");
+            if (label) label.textContent = `${size}px`;
+            this.write();
+        });
+        this.host.querySelector("[data-run-segments]")?.addEventListener("click", () => void this.runSegments());
+        this.host.querySelectorAll("[data-project-action]").forEach((button) => button.onclick = () => {
+            const action = button.dataset.projectAction;
+            if (action === "save" || action === "new") void this.saveProject(action === "new");
+            else void this.browseProjects(action === "history");
+        });
+        this.host.querySelector("[data-library-filter]")?.addEventListener("change", (event) => {
+            this.libraryFilter = event.target.value; this.libraryPage = 0; this.render();
+        });
+        this.host.querySelector("[data-library-search]")?.addEventListener("change", (event) => {
+            this.librarySearch = event.target.value; this.libraryPage = 0; this.render();
+        });
+        this.host.querySelectorAll("[data-library-page]").forEach((button) => button.onclick = () => {
+            this.libraryPage = Math.max(0, (this.libraryPage || 0) + Number(button.dataset.libraryPage)); this.render();
+        });
         this.host.querySelector("[data-edit-add]")?.addEventListener("click", () => {
             this.data.edit.replacements.push({ id: makeId("replacement"), refId: "", target: "", scope: "face, hair, body proportions, clothing and accessories", characterSheet: false });
             this.write(); this.render();
@@ -2130,7 +2400,7 @@ class DirectorUI {
             this.render();
         });
         this.host.querySelector("[data-ui-font-size]")?.addEventListener("change", (event) => {
-            this.data.settings.uiFontSize = clamp(Number(event.currentTarget.value || 12), 10, 18);
+            this.data.settings.uiFontSize = clamp(Number(event.currentTarget.value || 24), 10, 36);
             this.write();
             this.render();
         });
@@ -2313,7 +2583,7 @@ class DirectorUI {
         }
         const warnings = this.clientWarnings();
         const enabled = this.data.references.filter((ref) => ref.enabled !== false).length;
-        const uiFontSize = clamp(Number(this.data.settings.uiFontSize || 12), 10, 18);
+        const uiFontSize = clamp(Number(this.data.settings.uiFontSize || 24), 10, 36);
         const simpleMode = this.data.settings.uiMode === "simple";
         const workflowPresets = simpleMode
             ? `<option value="simple_single">Single-character performance</option><option value="simple_dual">Two-person dialogue</option><option value="simple_silent">Silent action</option><option value="simple_scene">Environment showcase</option><option value="simple_product">Product showcase</option><option value="simple_multi">Three-shot short</option>`
@@ -2341,14 +2611,58 @@ class DirectorUI {
             .h3d-simple-view{display:flex;flex-direction:column;gap:9px}.h3d-simple-top{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:9px}.h3d-simple-panel{min-width:0;border:1px solid #354150;border-radius:7px;background:#141a22;padding:8px}.h3d-simple-panel-title,.h3d-simple-card-head{display:flex;align-items:center;gap:7px}.h3d-simple-panel-title{margin:-8px -8px 8px;padding:8px 9px;border-bottom:1px solid #354150;background:#1b2430}.h3d-simple-panel-title small,.h3d-simple-card-head small{color:#8f9cab}.h3d-simple-subjects{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:8px}.h3d-simple-subject,.h3d-simple-shot{border:1px solid #354150;border-radius:7px;background:#111720;padding:8px}.h3d-simple-subject-fields{margin-top:8px}.h3d-simple-shot+.h3d-simple-shot{margin-top:9px}.h3d-simple-card-head{margin:-8px -8px 8px;padding:7px 9px;border-bottom:1px solid #354150;background:#1a222c}.h3d-simple-card-head>label{display:flex;align-items:center;gap:6px;color:#aeb8c5}.h3d-simple-shot-main{grid-template-columns:2fr 1fr 1fr}.h3d-simple-action textarea{min-height:220px}.h3d-narration-helper{display:grid;grid-template-columns:auto minmax(180px,.8fr) minmax(180px,.8fr) minmax(140px,.6fr) 100px 100px;align-items:end;gap:7px;margin-top:8px;border:1px solid #514467;border-radius:6px;background:#181525;padding:8px}.h3d-narration-helper>b{align-self:center;color:#c4b5fd}.h3d-narration-helper label{display:flex;flex-direction:column;gap:3px;color:#aeb8c5}.h3d-narration-helper input,.h3d-narration-helper select{width:100%}.h3d-narration-line{grid-column:2/6}.h3d-simple-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}.h3d-simple-controls>div{min-width:0;border:1px solid #354150;border-radius:6px;background:#121820;padding:8px}.h3d-simple-auto{display:flex;align-items:center;gap:6px;color:#dbe6f2;font-weight:700}.h3d-simple-auto input{width:auto}.h3d-simple-control-fields{display:flex;flex-direction:column;gap:7px;margin-top:8px}.h3d-simple-control-fields>label{display:flex;flex-direction:column;gap:3px;color:#aeb8c5}.h3d-simple-control-fields small{color:#d7b77a}
             @media(max-width:1100px){.h3d-workspace{grid-template-columns:1fr}.h3d-camera-sound-zone>.h3d-shot-pane{height:auto}.h3d-right-prompts,.h3d-voice-panel>.h3d-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.h3d-simple-top,.h3d-simple-controls{grid-template-columns:1fr}.h3d-narration-helper{grid-template-columns:1fr 1fr}.h3d-narration-helper>b,.h3d-narration-line{grid-column:1/-1}}@media(max-width:760px){.h3d-grid,.h3d-voice-panel>.h3d-grid,.h3d-simple-shot-main{grid-template-columns:1fr}.h3d-preset-control{grid-template-columns:1fr}.h3d-use-grid{grid-template-columns:1fr}.h3d-ref-row code{display:none}.h3d-prompt-source{grid-template-columns:1fr}.h3d-simple-subjects,.h3d-narration-helper{grid-template-columns:1fr}.h3d-narration-helper>*{grid-column:1!important}}
         </style><div class="h3d">
+            <style>
+                .h3d-landscape{display:flex;flex-direction:column;overflow:hidden}
+                .h3d-landscape>.h3d-toolbar{flex-shrink:0;position:static;flex-wrap:wrap}
+                .h3d-landscape>.h3d-workspace{flex:1;min-height:0;grid-template-columns:minmax(0,2fr) minmax(0,4fr) minmax(0,4fr);align-items:stretch;overflow:hidden}
+                .h3d-landscape .h3d-work-main{min-height:0;grid-template-rows:minmax(180px,38%) minmax(0,1fr);overflow:hidden}
+                .h3d-landscape .h3d-camera-sound-zone,.h3d-landscape .h3d-material-zone,.h3d-landscape .h3d-timeline-zone,.h3d-landscape .h3d-prompt-zone{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+                .h3d-landscape .h3d-camera-sound-zone>.h3d-shot-pane{height:auto}
+                .h3d-landscape .h3d-material-zone{display:grid;grid-template-rows:minmax(220px,50%) minmax(0,1fr);gap:8px;overflow:hidden}
+                .h3d-landscape .h3d-material-zone>.h3d-source-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+                .h3d-landscape .h3d-source-cards{display:grid;flex:1;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--h3d-thumbnail-size,220px)),1fr));align-content:start;gap:8px;min-height:0;overflow-y:scroll;scrollbar-gutter:stable;padding:4px}
+                .h3d-landscape .h3d-thumbnail-control{display:flex;align-items:center;gap:8px;flex-shrink:0;margin:4px 0 8px}
+                .h3d-landscape .h3d-thumbnail-control input[type=range]{flex:1;min-width:60px;width:auto;padding:0}
+                .h3d-landscape .h3d-thumbnail-control output{white-space:nowrap;font-size:.85em}
+                .h3d-landscape .h3d-source-title>span:not(.h3d-spacer),.h3d-landscape .h3d-source-title>em{display:none}
+                .h3d-landscape .h3d-source-tile{position:relative;padding:4px;overflow:hidden}
+                .h3d-landscape .h3d-source-tile .h3d-source-preview{width:100%;height:auto;aspect-ratio:1;margin:0 0 4px}
+                .h3d-landscape .h3d-source-tile audio{display:none}
+                .h3d-landscape .h3d-source-tile .h3d-wave{height:100%;width:100%}
+                .h3d-landscape .h3d-tile-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.85em}
+                .h3d-landscape .h3d-tile-type{position:absolute;top:6px;right:6px;background:#111c;color:#fff;font-size:.7em}
+                .h3d-landscape .h3d-tile-preview{position:absolute;bottom:30px;right:5px;background:#111d;padding:1px 5px}
+                .h3d-landscape .h3d-ref-detail{min-height:0;overflow:auto;margin:0;scrollbar-gutter:stable}
+                .h3d-reference-advanced{margin-top:10px;border:1px solid #394656;border-radius:6px;padding:8px}
+                .h3d-reference-advanced>summary{cursor:pointer;color:#aebdce;padding:3px 0}
+                .h3d-reference-advanced[open]>.h3d-grid{margin-top:8px}
+                .h3d-landscape .h3d-source-title,.h3d-landscape .h3d-source-buttons,.h3d-landscape .h3d-addbar{flex-wrap:wrap}
+                .h3d-landscape .h3d-source-buttons input,.h3d-landscape .h3d-source-buttons select{min-width:0;max-width:100%}
+                .h3d-landscape .h3d-material-zone .h3d-grid{grid-template-columns:minmax(0,1fr)}
+                .h3d-landscape .h3d-right-prompts{grid-template-columns:repeat(2,minmax(0,1fr))}
+                .h3d-landscape .h3d-action-field textarea{min-height:220px}
+                .h3d-landscape .h3d-grid label,.h3d-landscape .h3d-shot-time-grid label,.h3d-landscape .h3d-font-control,.h3d-landscape .h3d-template-bar button{font-size:1em}
+                .h3d-landscape small,.h3d-landscape .h3d-status,.h3d-landscape .h3d-template-message{font-size:.85em!important;line-height:1.4}
+                .h3d-landscape .h3d-block-title{font-size:.85em}.h3d-landscape .h3d-block-time{font-size:.7em}
+                .h3d-landscape .h3d-ruler span,.h3d-landscape .h3d-track-label,.h3d-landscape .h3d-ruler-label{font-size:.75em}
+            </style>
+            <div class="h3d-toolbar" style="flex-wrap:wrap">
+                <b>${esc(this.node.properties?.h3Project?.name || (this.isChinese() ? "未保存项目" : "Unsaved project"))}</b>
+                <button data-project-action="new">${this.isChinese() ? "新建／另存项目" : "Save as new project"}</button>
+                <button data-project-action="save" ${this.projectBusy ? "disabled" : ""}>${this.isChinese() ? "保存版本" : "Save version"}</button>
+                <button data-project-action="open">${this.isChinese() ? "打开项目" : "Open project"}</button>
+                <button data-project-action="history">${this.isChinese() ? "版本／提示词记录" : "Versions / Prompt history"}</button>
+                <small>${this.isChinese() ? "手动保存 · 含素材、设定和镜头" : "Manual save · assets, settings and shots"}</small>
+            </div>
             <div class="h3d-toolbar">
                 <button data-tab="timeline" class="${this.tab === "timeline" ? "active" : ""}">Timeline</button>
+                <button data-run-segments ${this.segmentBusy ? "disabled" : ""}>${this.isChinese() ? "分段运行 · 15–18秒" : "Run segments · 15–18s"}</button>
                 <button data-tab="references" class="${this.tab === "references" ? "active" : ""}">References (${enabled})</button>
                 <button data-tab="guide" class="${this.tab === "guide" ? "active" : ""}">R2V Guide</button>
                 <button data-action="language" class="h3d-language" title="中文 / English">中 / EN</button>
                 <label class="h3d-font-control">Interface mode <select data-target="settings" data-field="uiMode">${options(["simple", "director", "edit"], this.data.settings.uiMode, { simple: "Simple", director: "Director", edit: "视频编辑／替换" })}</select></label>
-                <label class="h3d-font-control">Output duration (s) <input type="number" min="0.01" max="60" step="0.1" data-output-duration ${editMode && this.data.edit.followSource ? "disabled" : ""} value="${esc(this.duration())}"></label>
-                <label class="h3d-font-control">Font size <select data-ui-font-size>${options([10, 11, 12, 13, 14, 16, 18], uiFontSize, { 10: "10px", 11: "11px", 12: "12px", 13: "13px", 14: "14px", 16: "16px", 18: "18px" })}</select></label>
+                <label class="h3d-font-control">Output duration (s) <input type="number" min="0.01" step="0.1" data-output-duration ${editMode && this.data.edit.followSource ? "disabled" : ""} value="${esc(this.duration())}"></label>
+                <label class="h3d-font-control">Font size <select data-ui-font-size>${options([10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36], uiFontSize, Object.fromEntries([10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36].map((size) => [size, `${size}px` ])))}</select></label>
                 <span class="h3d-spacer"></span>
                 <select data-preset><option value="">Apply workflow preset…</option>${workflowPresets}</select>
                 <span class="h3d-status ${warnings.length ? "warn" : ""}" title="${esc(warnings.join("\n"))}">${warnings.length ? `⚠ ${warnings.length}` : "Ready"}</span>
@@ -2368,7 +2682,7 @@ app.registerExtension({
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);
-            this.size = [Math.max(1200, this.size?.[0] || 0), Math.max(980, this.size?.[1] || 0)];
+            this.size = [1600, 900];
             for (const name of ["director_data", "base_prompt"]) hideWidget(widget(this, name));
             const host = document.createElement("div");
             const uiWidget = this.addDOMWidget("h3_director_ui", "h3_director_ui", host, {
@@ -2395,6 +2709,12 @@ app.registerExtension({
             return result;
         };
         const removed = nodeType.prototype.onRemoved;
+        const resized = nodeType.prototype.onResize;
+        nodeType.prototype.onResize = function () {
+            const result = resized?.apply(this, arguments);
+            this._lhH3Director?.scheduleLayout();
+            return result;
+        };
         nodeType.prototype.onRemoved = function () {
             this._lhH3Director?.destroy();
             return removed?.apply(this, arguments);

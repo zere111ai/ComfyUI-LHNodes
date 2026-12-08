@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import json
+import asyncio
+import hashlib
 import math
 import os
 import re
+import shutil
+import tempfile
+import threading
+import uuid
 import wave
+from datetime import datetime, timezone
+from pathlib import Path
 from bisect import bisect_left
 from typing import Any
 
@@ -16,6 +24,7 @@ from aiohttp import web
 from PIL import Image
 
 import server
+import folder_paths
 
 
 KIND = "LH_MINIMAX_H3_DIRECTOR_TIMELINE"
@@ -255,9 +264,12 @@ def _normalize_global(data: dict[str, Any]) -> dict[str, str]:
         result["audioRules"] = defaults["audioRules"]
     if result["audioRules"] == "Natural synchronized stereo ambience and physical sounds support the visible action.":
         result["audioRules"] = defaults["audioRules"]
+    if result["audioRules"] == "Generate clean dialogue with precise natural lip sync and subtle room tone. No narrator or overlapping speech.":
+        result["audioRules"] = defaults["audioRules"]
     if result["musicRules"] == "Use music only when requested and keep it subordinate to dialogue.":
         result["musicRules"] = "N/A"
     if result["scene"] in {
+        "A clean performance space with an unobstructed view of the speaker's face.",
         "Construct each shot from its explicitly described subjects, environment, actions, camera direction, and reference relationships. Do not assume an unstated genre, performer, or location.",
         "Stage the explicitly described setting so the active speakers and their facial performances remain readable. Preserve clear spatial relationships between all characters.",
         "Treat the explicitly described environment, location, object, atmosphere, weather, or visual event as the primary subject. Do not introduce a foreground performer unless explicitly requested.",
@@ -545,7 +557,7 @@ def _normalize_shots(data: dict[str, Any], duration: float, refs: list[dict[str,
     fields = (
         "title", "shotType", "lens", "depth", "camera", "cameraAngle", "composition", "lighting", "motionPace", "subjects", "action", "expression",
         "dialogue", "speaker", "voice", "language", "narration", "narrator", "narrationVoice", "narrationLanguage",
-        "ambience", "music", "sfx", "transition", "continuity", "promptOverride",
+        "ambience", "music", "sfx", "transition", "continuity", "promptOverride", "loraTriggers",
         "shotRelation", "focusMode", "focusTarget", "cameraSpeed", "cameraAmplitude", "cameraStability", "cameraTarget", "transitionOut",
     )
     for index, raw in enumerate(data.get("shots", []), 1):
@@ -590,8 +602,8 @@ def _normalize_shots(data: dict[str, Any], duration: float, refs: list[dict[str,
             direction_overrides = {}
         shot["directionMode"] = "custom" if raw.get("directionMode", raw.get("direction_mode")) == "custom" else "inherit"
         shot["directionOverrides"] = {
-            field: _clean_multiline(direction_overrides.get(field))
-            for field in _default_global()
+            field: value
+            for field, value in _normalize_global({"global": direction_overrides}).items()
             if field in direction_overrides
         }
         shot["language"] = "Chinese" if shot["language"] in ("", "Mandarin Chinese") else shot["language"]
@@ -698,10 +710,10 @@ def _effective_prompt_sources(base_prompt: str, global_data: dict[str, str], sho
 
 def _shot_prompt_sources(shot: dict[str, Any]) -> list[str]:
     sources: list[str] = []
-    visual_fields = ("title", "subjects", "action", "expression")
+    visual_fields = ("title", "subjects", "action", "expression", "loraTriggers")
     camera_fields = ("shotType", "lens", "depth", "camera", "cameraAngle", "composition", "lighting", "motionPace", "shotRelation", "focusMode", "focusTarget", "cameraSpeed", "cameraAmplitude", "cameraStability", "cameraTarget")
     if shot["promptOverrideEnabled"] and shot["promptOverride"]:
-        return [shot["title"], shot["promptOverride"]]
+        return [shot["title"], shot["loraTriggers"], shot["promptOverride"]]
     sources.extend(shot[field] for field in visual_fields)
     if not shot["cameraAuto"]:
         sources.extend(shot[field] for field in camera_fields)
@@ -782,6 +794,7 @@ def _vocal_time_range(shot: dict[str, Any], prefix: str) -> tuple[float, float, 
 
 
 def _shot_sentence(index: int, shot: dict[str, Any], refs: list[dict[str, Any]], compact: bool, speaker_ids: dict[str, int]) -> str:
+    trigger_cues = "LoRA trigger cues (not spoken): " + _replace_aliases(shot["loraTriggers"], refs, subject_labels=True) if shot["loraTriggers"] else ""
     title = shot["title"] or "a new composition"
     if index == 1:
         label = f"[Shot {index}]" + (f" {shot['title']}" if shot["title"] else "")
@@ -806,7 +819,7 @@ def _shot_sentence(index: int, shot: dict[str, Any], refs: list[dict[str, Any]],
             count=1,
             flags=re.IGNORECASE,
         )
-        return f"{label}. {override}" if override else label + "."
+        return ". ".join(part for part in (label, trigger_cues, override) if part)
     visual = []
     if shot["cameraAuto"]:
         visual.append("The model designs the shot scale, lens, depth of field, camera movement, angle, composition, lighting, and motion pace to best serve the action")
@@ -818,6 +831,8 @@ def _shot_sentence(index: int, shot: dict[str, Any], refs: list[dict[str, Any]],
         if shot[key]:
             visual.append(_normalize_inline_speaker_ids(_replace_aliases(shot[key], refs, subject_labels=True), speaker_ids))
     parts = [label]
+    if trigger_cues:
+        parts.append(trigger_cues)
     if not shot["transitionAuto"] and shot["transitionOut"]:
         visual.append("At the end of this shot: " + _replace_aliases(shot["transitionOut"], refs, subject_labels=True))
     if visual:
@@ -1204,6 +1219,11 @@ def compile_director(base_prompt: str, duration: float, director_data: Any) -> t
             warnings.append(f"Reference '@{ref['name']}' was detached from a deleted Shot and removed from the manual timeline selection.")
     clean_prompt = _clean_multiline(base_prompt)
     refs, unused_refs = _filter_prompt_references(all_refs, _effective_prompt_sources(clean_prompt, global_data, shots))
+    refs.sort(key=lambda ref: (
+        0 if ref["type"] == "image" and ref["frameRole"] in {"storyboard", "first_frame", "keyframe", "last_frame"}
+        else 1 if ref["type"] == "image" and ref["purpose"] in {"scene", "composition"}
+        else 2
+    ))
     used_ref_ids = {ref["id"] for ref in refs}
     global_refs, _ = _filter_prompt_references(refs, [clean_prompt, *global_data.values()])
     global_ref_ids = {ref["id"] for ref in global_refs}
@@ -1298,6 +1318,8 @@ def compile_director(base_prompt: str, duration: float, director_data: Any) -> t
                 label = "Avoid" if key == "avoid" else key.replace("Rules", " rules")
                 detailed_lines.append(f"{label}: {_replace_aliases(global_data[key], refs)}")
     soundscape = [_replace_aliases(global_data["audioRules"], refs).rstrip(". ") + "."] if global_data["audioRules"] else []
+    if shots:
+        soundscape.append("Speech is limited to the vocal events explicitly requested in each shot or directly reused reference audio. Visual descriptions and music directions are instructions, never spoken words.")
     music = []
     if edit_plan is not None:
         music.append(_replace_aliases(global_data["musicRules"], refs))
@@ -1408,6 +1430,55 @@ def compile_director(base_prompt: str, duration: float, director_data: Any) -> t
     )
 
 
+def plan_director_segments(base_prompt, duration, director_data):
+    full = json.loads(compile_director(base_prompt, duration, director_data)[1])
+    if full["settings"]["uiMode"] == "edit":
+        raise ValueError("Automatic segmentation is for shot timelines, not source-video editing.")
+    shots = sorted(full["shots"], key=lambda shot: shot["start"])
+    if not shots:
+        raise ValueError("Add shots before segmenting.")
+    groups = []
+    group = []
+    for shot in shots:
+        if shot["end"] - shot["start"] > 18.0001:
+            raise ValueError(f"Shot '{shot['title']}' exceeds 18 seconds. Split it into shots before running.")
+        if group and shot["start"] < group[-1]["end"] - 0.001:
+            raise ValueError("Shots overlap. Separate their time ranges before segmenting.")
+        if group and (group[-1]["end"] - group[0]["start"] >= 15 or shot["end"] - group[0]["start"] > 18):
+            groups.append(group)
+            group = []
+        group.append(shot)
+    if group:
+        groups.append(group)
+    segments = []
+    for index, group in enumerate(groups, 1):
+        start, end = group[0]["start"], group[-1]["end"]
+        plan = json.loads(json.dumps(full))
+        plan["duration"] = round(end - start, 3)
+        plan["shots"] = json.loads(json.dumps(group))
+        for shot in plan["shots"]:
+            for field in ("start", "end", "dialogueStart", "dialogueEnd", "narrationStart", "narrationEnd"):
+                if shot.get(field) not in (None, ""):
+                    shot[field] = round(float(shot[field]) - start, 3)
+        for ref in plan["references"]:
+            ref["start"] = max(0, ref["start"] - start)
+            ref["end"] = max(ref["start"], min(end - start, ref["end"] - start))
+        compiled = compile_director(base_prompt, end - start, plan)
+        segments.append({"index": index, "start": start, "end": end, "duration": round(end - start, 3),
+                         "shot_titles": [shot["title"] for shot in group], "director_data": plan,
+                         "compiled_prompt": compiled[0], "warning_report": compiled[3], "length": compiled[4]})
+    return segments
+
+
+async def lh_minimax_h3_director_segments(request):
+    payload = await request.json()
+    try:
+        segments = plan_director_segments(payload.get("base_prompt", ""), payload.get("duration", 5), payload.get("director_data", {}))
+        return web.json_response({"segments": segments})
+    except ValueError as error:
+        return web.json_response({"error": str(error)}, status=400)
+
+
 async def lh_minimax_h3_director_preview(request):
     payload = await request.json()
     compiled_prompt, timeline_json, reference_report, warning_report, length = compile_director(
@@ -1422,9 +1493,135 @@ async def lh_minimax_h3_director_preview(request):
     })
 
 
+_project_lock = threading.Lock()
+
+
+def _project_directory(project_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", project_id):
+        raise ValueError("Invalid project ID.")
+    root = Path(folder_paths.get_user_directory()).resolve() / "default" / "lh_h3_projects"
+    path = (root / project_id).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ValueError("Project path escapes the project directory.")
+    return path
+
+
+def _project_versions(project_id):
+    path = _project_directory(project_id)
+    return sorted(p.stem for p in path.glob("*.json") if re.fullmatch(r"[0-9]{8}", p.stem))
+
+
+def _read_project(project_id, revision=None):
+    versions = _project_versions(project_id)
+    revision = revision or (versions[-1] if versions else "")
+    if revision not in versions:
+        raise ValueError("Project version does not exist.")
+    result = json.loads((_project_directory(project_id) / f"{revision}.json").read_text(encoding="utf-8"))
+    result["latest_revision"] = versions[-1]
+    return result
+
+
+def _save_project(payload):
+    project_id = payload.get("id") or uuid.uuid4().hex
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise ValueError("Enter a project name.")
+    plan = json.loads(json.dumps(payload["director_data"]))
+    if not isinstance(plan, dict) or not isinstance(plan.get("references", []), list):
+        raise ValueError("Invalid director project data.")
+    with _project_lock:
+        path = _project_directory(project_id)
+        versions = _project_versions(project_id)
+        latest = versions[-1] if versions else ""
+        if payload.get("revision", "") != latest:
+            raise ValueError("Project changed in another editor. Reload it or save as a new project.")
+        revision = f"{int(latest or 0) + 1:08d}"
+        media_root = Path(folder_paths.get_input_directory()).resolve()
+        media_dir = (media_root / "lh_h3_projects" / project_id).resolve()
+        if not media_dir.is_relative_to(media_root):
+            raise ValueError("Project media path escapes the input directory.")
+        missing = []
+        for ref in plan.get("references", []):
+            for field in ("sourcePath", "attachedAudioPath"):
+                source = ref.get(field)
+                if not source:
+                    continue
+                try:
+                    source_path = Path(_resolve_input_path(source))
+                except ValueError as error:
+                    # Missing library assets must not discard the rest of a draft.
+                    candidate = (media_root / source).resolve()
+                    if not candidate.is_relative_to(media_root):
+                        raise error
+                    missing.append(source)
+                    continue
+                with source_path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                suffix = source_path.suffix.lower()
+                if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
+                    raise ValueError("Unsupported media filename extension.")
+                media_dir.mkdir(parents=True, exist_ok=True)
+                destination = media_dir / (digest + suffix)
+                if not destination.exists():
+                    with tempfile.NamedTemporaryFile(dir=media_dir, suffix=".tmp", delete=False) as stream:
+                        temporary_media = stream.name
+                    try:
+                        shutil.copyfile(source_path, temporary_media)
+                        os.replace(temporary_media, destination)
+                    finally:
+                        if os.path.exists(temporary_media):
+                            os.unlink(temporary_media)
+                ref[field] = destination.relative_to(media_root).as_posix()
+        compiled = compile_director(payload.get("base_prompt", ""), payload.get("duration", 5), plan)
+        record = {"id": project_id, "name": name, "revision": revision,
+                  "saved_at": datetime.now(timezone.utc).isoformat(), "director_data": plan,
+                  "base_prompt": payload.get("base_prompt", ""), "duration": payload.get("duration", 5),
+                  "node_settings": {key: payload.get("node_settings", {}).get(key) for key in ("width", "height", "ref_image_size")},
+                  "compiled_prompt": compiled[0], "reference_report": compiled[2], "warning_report": compiled[3],
+                  "missing_media": missing}
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path, suffix=".tmp", delete=False) as stream:
+            json.dump(record, stream, ensure_ascii=False)
+            temporary = stream.name
+        os.replace(temporary, path / f"{revision}.json")
+        return record
+
+
+def _project_request(payload):
+    action = payload.get("action")
+    if action == "save":
+        return _save_project(payload)
+    if action == "load":
+        return _read_project(payload.get("id", ""), payload.get("revision"))
+    if action == "history":
+        path = _project_directory(payload.get("id", ""))
+        return [{"revision": version, "saved_at": datetime.fromtimestamp(
+                    (path / f"{version}.json").stat().st_mtime, timezone.utc).isoformat(), "name": f"Version {int(version)}"}
+                for version in reversed(_project_versions(payload.get("id", "")))]
+    if action == "list":
+        root = _project_directory("0" * 32).parent
+        projects = []
+        for path in root.glob("*"):
+            if re.fullmatch(r"[0-9a-f]{32}", path.name) and _project_versions(path.name):
+                record = _read_project(path.name)
+                projects.append({key: record[key] for key in ("id", "name", "revision", "saved_at")})
+        return sorted(projects, key=lambda item: item["saved_at"], reverse=True)
+    raise ValueError("Unknown project action.")
+
+
+async def lh_minimax_h3_director_projects(request):
+    payload = await request.json()
+    try:
+        return web.json_response(await asyncio.to_thread(_project_request, payload))
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return web.json_response({"error": str(error)}, status=400)
+
+
 _prompt_server = getattr(server.PromptServer, "instance", None)
 if _prompt_server is not None:
     _prompt_server.routes.post("/lh/minimax_h3_director/preview")(lh_minimax_h3_director_preview)
+    _prompt_server.routes.post("/lh/minimax_h3_director/projects")(lh_minimax_h3_director_projects)
+    _prompt_server.routes.post("/lh/minimax_h3_director/segments")(lh_minimax_h3_director_segments)
 
 
 def _resolve_input_path(relative_path: str) -> str:
@@ -1608,7 +1805,7 @@ class LHMiniMaxH3DirectorTimeline:
         default = json.dumps(_default_data(), ensure_ascii=False, separators=(",", ":"))
         return {
             "required": {
-                "duration_seconds": ("FLOAT", {"default": 5.0, "min": 0.01, "max": 60.0, "step": 0.1}),
+                "duration_seconds": ("FLOAT", {"default": 5.0, "min": 0.01, "max": 86400.0, "step": 0.1}),
                 "base_prompt": ("STRING", {"default": "A cinematic sequence featuring @Character_A.", "multiline": True, "dynamicPrompts": True}),
                 "director_data": ("STRING", {"default": default, "multiline": True}),
                 "width": ("INT", {"default": 1344, "min": 32, "max": 16384, "step": 32}),

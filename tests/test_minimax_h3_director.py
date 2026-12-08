@@ -2,6 +2,7 @@ import json
 import pathlib
 import sys
 import unittest
+import tempfile
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 from fractions import Fraction
@@ -40,6 +41,126 @@ def shot(index, start, end, action, **values):
 
 
 class DirectorCompilerTests(unittest.TestCase):
+    def test_lora_triggers_compile_for_structured_and_override_prompts(self):
+        for override in (False, True):
+            data = {"shots": [shot(1, 0, 5, "A landscape.", loraTriggers="my_trigger, cinematic_detail",
+                    promptOverrideEnabled=override, promptOverride="An ocean landscape.")]}
+            result = director.compile_director("", 5, data)
+            self.assertIn("LoRA trigger cues (not spoken): my_trigger, cinematic_detail", result[0])
+            self.assertEqual(result[0].count("my_trigger"), 1)
+            self.assertEqual(json.loads(result[1])["shots"][0]["loraTriggers"], "my_trigger, cinematic_detail")
+        result = director.compile_director("", 5, {"shots": [shot(1, 0, 5, "A landscape.")]})
+        self.assertNotIn("LoRA trigger cues", result[0])
+    def test_segments_extend_to_shot_boundary_and_reset_times(self):
+        data = {"references": [image_ref(1, "Alice"), image_ref(2, "Bob")], "shots": [
+            shot(1, 0, 8, "@Alice walks."), shot(2, 8, 16, "@Alice sits."),
+            shot(3, 16, 24, "@Bob waves.", narration="Hello.", narrator="Narrator", narrationStart=17, narrationEnd=20)]}
+        parts = director.plan_director_segments("", 24, data)
+        self.assertEqual([part["duration"] for part in parts], [16, 8])
+        last = parts[1]["director_data"]["shots"][0]
+        self.assertEqual((last["start"], last["end"]), (0, 8))
+        self.assertEqual((last["narrationStart"], last["narrationEnd"]), (1, 4))
+        self.assertEqual(data["shots"][2]["start"], 16)
+        compiled = json.loads(director.compile_director("", 8, parts[1]["director_data"])[1])
+        self.assertEqual([ref["name"] for ref in compiled["references"]], ["Bob"])
+        self.assertIn("[Shot 1]", parts[1]["compiled_prompt"])
+        self.assertNotIn("[Shot 3]", parts[1]["compiled_prompt"])
+
+    def test_segments_never_split_a_shot_or_exceed_safety_limit(self):
+        def split(lengths):
+            cursor = 0
+            shots = []
+            for i, length in enumerate(lengths, 1):
+                shots.append(shot(i, cursor, cursor + length, "A landscape."))
+                cursor += length
+            return director.plan_director_segments("", cursor, {"shots": shots})
+        for lengths, expected in [([10, 10], [10, 10]), ([10, 8, 5], [18, 5]), ([5, 5, 5, 5], [15, 5]), ([18], [18])]:
+            parts = split(lengths)
+            self.assertEqual([part["duration"] for part in parts], expected)
+            self.assertTrue(all(part["length"] / 24 <= 18 for part in parts))
+        with self.assertRaisesRegex(ValueError, "exceeds 18"):
+            split([19])
+
+    def test_project_versions_archive_entire_library_and_keep_prompt_history(self):
+        with tempfile.TemporaryDirectory(dir=pathlib.Path(__file__).parent) as temporary:
+            root = pathlib.Path(temporary)
+            inputs = root / "input"
+            inputs.mkdir()
+            (inputs / "Alice.png").write_bytes(b"test image content")
+            (inputs / "Unused.png").write_bytes(b"unused library image")
+            with patch.object(director.folder_paths, "get_input_directory", return_value=str(inputs)), \
+                 patch.object(director.folder_paths, "get_user_directory", return_value=str(root / "user")):
+                payload = {"name": "Project A", "duration": 5, "base_prompt": "", "director_data": {
+                    "references": [image_ref(1, "Alice"), image_ref(2, "Unused")],
+                    "shots": [shot(1, 0, 5, "@Alice walks.")]}}
+                first = director._save_project(payload)
+                self.assertEqual(first["revision"], "00000001")
+                self.assertEqual(len(first["director_data"]["references"]), 2)
+                self.assertNotIn("@Unused", first["compiled_prompt"])
+                archived = first["director_data"]["references"][0]["sourcePath"]
+                self.assertEqual((inputs / archived).read_bytes(), b"test image content")
+                (inputs / "Alice.png").unlink()
+                payload.update(id=first["id"], revision=first["revision"], director_data=first["director_data"])
+                payload["director_data"]["shots"][0]["action"] = "@Alice sits."
+                second = director._save_project(payload)
+                self.assertEqual(second["revision"], "00000002")
+                self.assertEqual(second["missing_media"], [])
+                self.assertIn("walks", director._read_project(first["id"], "00000001")["compiled_prompt"])
+                self.assertIn("sits", director._read_project(first["id"])["compiled_prompt"])
+                with self.assertRaisesRegex(ValueError, "another editor"):
+                    director._save_project(payload)
+                self.assertEqual(len(director._project_request({"action": "list"})), 1)
+                self.assertEqual(len(director._project_request({"action": "history", "id": first["id"]})), 2)
+
+    def test_project_rejects_path_escape_and_records_missing_assets(self):
+        with tempfile.TemporaryDirectory(dir=pathlib.Path(__file__).parent) as temporary:
+            with patch.object(director.folder_paths, "get_input_directory", return_value=temporary), \
+                 patch.object(director.folder_paths, "get_user_directory", return_value=temporary):
+                with self.assertRaises(ValueError):
+                    director._read_project("../outside")
+                payload = {"name": "Draft", "director_data": {"references": [image_ref(1, "Missing")], "shots": []}}
+                result = director._save_project(payload)
+                self.assertEqual(result["missing_media"], ["Missing.png"])
+                payload["director_data"]["references"][0]["sourcePath"] = "../outside.png"
+                with self.assertRaises(ValueError):
+                    director._save_project(payload)
+
+    def test_legacy_performance_defaults_do_not_request_speech(self):
+        legacy = {
+            "scene": "A clean performance space with an unobstructed view of the speaker's face.",
+            "audioRules": "Generate clean dialogue with precise natural lip sync and subtle room tone. No narrator or overlapping speech.",
+        }
+        for custom in (False, True):
+            data = {"global": legacy, "shots": [shot(1, 0, 8, "A girl reads silently.",
+                    music="Instrumental saxophone.", directionMode="custom" if custom else "inherit",
+                    directionOverrides=legacy if custom else {})]}
+            result = director.compile_director("", 8, data)
+            self.assertNotIn("Generate clean dialogue", result[0])
+            self.assertNotIn("speaker's face", result[0])
+            self.assertIn("Speech is forbidden throughout this shot", result[0])
+            self.assertIn("instructions, never spoken words", result[0])
+            self.assertIn("Instrumental saxophone", result[0])
+            data["shots"][0]["dialogue"] = "Hello."
+            result = director.compile_director("", 8, data)
+            self.assertIn("<d>[Chinese] Hello.</d>", result[0])
+            self.assertNotIn("Speech is forbidden throughout this shot", result[0])
+
+    def test_frame_and_scene_images_precede_identity_and_load_in_tag_order(self):
+        refs = [image_ref(1, "Alice"), image_ref(2, "Unused", frameRole="storyboard"),
+                image_ref(3, "Room", purpose="scene"), image_ref(4, "Board", frameRole="storyboard"),
+                image_ref(5, "Bob"), image_ref(6, "Street", purpose="scene")]
+        result = director.compile_director("", 8, {"references": refs, "shots": [
+            shot(1, 0, 8, "@Bob and @Alice in @Street and @Room, following @Board.")]})
+        used = json.loads(result[1])["references"]
+        self.assertEqual([ref["name"] for ref in used], ["Board", "Room", "Street", "Alice", "Bob"])
+        self.assertEqual([ref["tag"] for ref in used], [f"<Picture {i}>" for i in range(1, 6)])
+        with patch.object(director, "_load_image", side_effect=lambda path: path):
+            images, _, _, _ = director._load_director_media(used)
+        self.assertEqual(list(images), [f"ref_image_{i}" for i in range(5)])
+        self.assertEqual(list(images.values()), ["Board.png", "Room.png", "Street.png", "Alice.png", "Bob.png"])
+        self.assertIn("<Picture 4>", result[0])
+        self.assertNotIn("@Alice", result[0])
+
     def edit_plan(self, **edit):
         source = image_ref(1, "Source", type="video", sourcePath="source.mp4", sourceDuration=12,
                            trimStart=2, trimEnd=9, mediaMode="video_audio")
