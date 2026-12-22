@@ -1,5 +1,7 @@
 # ComfyUI 分段队列运行器
 
+**GNM Studio 512p** 从视频提取带防抖的 3D 头模，支持匹配参考图脸型。[安装、模型与示例工作流](gnm_studio/README.md)
+
 # [English](README.md) 
 
 ## 2026-12-08 更新 — H3 项目管理与分段运行

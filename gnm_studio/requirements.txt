@@ -1,0 +1,9 @@
+ai-edge-litert==2.5.0
+absl-py
+etils[epath]==1.15.0
+immutabledict==4.3.1
+jaxtyping==0.3.11
+typeguard==2.13.3
+opt-einsum
+scipy
+pillow

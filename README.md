@@ -1,5 +1,7 @@
 # ComfyUI-WanAni-SQR
 
+**GNM Studio 512p** converts a driver video into a stabilized 3D head guide, with optional reference-face matching. [Setup, models and example workflows](gnm_studio/README.md)
+
 # [简体中文](README_CN.md) 
 
 ## Update 2026-DEC-08 — H3 Projects and Segmented Runs
