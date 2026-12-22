@@ -34,7 +34,19 @@ ComfyUI/models/gnm/
 
 导入示例后选择自己的视频和参考图。建议先把驱动视频的短边缩至 512 像素，导出时沿用输入帧率。两个模式默认开启 `stabilize_head`，按连续跟踪区间平滑头颈旋转、位移并固定脸型。眼球旋转和表情参数沿用驱动视频。节点一次处理一张脸，参考图批次取第一张。短跟踪缺口用相邻有效帧补齐，较长缺口输出黑帧。
 
-连接 H3 时，将 `mesh_only` 接入 MiniMaxH3AddGuide 的 image，把人物图接到 MiniMaxH3ReferenceToVideo。此节点输出头模引导视频。H3 成片生成和原场景换脸遮罩属于下游工作流。[Face Motion 使用说明](https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI/blob/main/docs/face-motion.md)
+## GNM · 双轮廓遮罩合成（LHGNMHeadCut）
+
+这个节点为 H3 人物替换制作引导画面。它合并原人物与目标头模的轮廓，向发际线和脸部边缘扩展遮罩，结合相邻帧平滑边缘，再用灰色遮住原片头部并叠上目标蓝色头模。遮罩外保留原场景，可减少脸型不同时露出旧脸的问题。
+
+| 输入 | 接线 |
+|---|---|
+| `frames` | 原视频的 IMAGE 帧序列，来自 Get Video Components。 |
+| `source_mesh` | GNM Studio「按视频提取」输出的黑底头模，用于定位原人物。 |
+| `target_mesh` | 使用原人物脸型时接同一套头模；匹配目标脸型时接 GNM Studio「匹配参考图」的头模输出。 |
+
+三路输入应逐帧对齐，尺寸和帧数相同。人物参考照片接到 GNM Studio 的 `reference_image`。合成节点使用 OpenCV，可用运行 ComfyUI 的 Python 安装节点包根目录的 [requirements.txt](../requirements.txt)。
+
+**人物替换**使用合成后的 `headcut_guide`，**动作迁移**使用黑底 `mesh_only`。两种引导都是 IMAGE 帧序列，可接 MiniMaxH3AddGuide 的 image，或接 Create Video 按原片帧率保存。H3 生成人物所用的照片接 MiniMaxH3ReferenceToVideo。[H3 Face Motion 使用说明](https://huggingface.co/Alissonerdx/Minimax-H3-ComfyUI/blob/main/docs/face-motion.md)
 
 ## 来源与许可
 

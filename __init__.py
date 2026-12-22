@@ -43,9 +43,11 @@ from .lh_h3_repair_helpers import (
 )
 
 from .gnm_studio import GNMStudio
+from .gnm_headcut import GNMHeadCut
 
 NODE_CLASS_MAPPINGS = {
     "GNMStudio512": GNMStudio,
+    "LHGNMHeadCut": GNMHeadCut,
     **REPAIR_NODE_CLASS_MAPPINGS,
     **QUEUE_NODE_CLASS_MAPPINGS,
     **SCAIL_REFERENCE_NODE_CLASS_MAPPINGS,
@@ -61,6 +63,7 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "LHGNMHeadCut": "GNM · 双轮廓遮罩合成",
     "GNMStudio512": "GNM Studio · Face Motion 512p",
     **REPAIR_NODE_DISPLAY_NAME_MAPPINGS,
     **QUEUE_NODE_DISPLAY_NAME_MAPPINGS,
