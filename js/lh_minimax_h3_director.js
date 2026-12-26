@@ -151,7 +151,6 @@ Object.assign(UI_ZH, {
     "Drag to timeline": "拖入时间轴", "Timeline only · add @alias to send": "仅在时间轴 · 使用 @别名后才传给模型", "Auto from @prompt": "由 @提示词自动加入",
     "Remove from timeline": "移出时间轴", "Library only": "仅在素材库", "not on timeline": "未加入时间轴",
     "Mention at least one uploaded visual reference with its @alias.": "请在提示词中使用至少一个已上传视觉素材的 @别名。",
-    "The 60-second timeline limit has been reached.": "时间轴已达到 60 秒上限。",
     "Simple prompt source": "提示词来源", "Structured simple fields": "简易结构字段",
     "Single-character performance": "单人表演", "Two-person dialogue": "双人对话", "Silent action": "无对白动作",
     "Environment showcase": "场景展示", "Product showcase": "产品展示", "Three-shot short": "三镜头短片",
@@ -335,6 +334,22 @@ const BUILTIN_DIRECTOR_TEMPLATES = [
             avoid: "unrequested subjects, invented dialogue or narration, identity mixing, duplicated subjects, unstable anatomy, flicker, accidental subtitles, logos, or watermarks",
         },
     },
+    {
+        id: "builtin:anime",
+        label: { en: "Japanese Anime · Hand-drawn 2D", zh: "日式 Anime · 手绘动画" },
+        basePrompt: "Animate the referenced artwork as a Japanese 2D anime sequence. Follow the specified shots, actions and timing while preserving the original drawing style.",
+        values: {
+            format: "hand-drawn Japanese 2D animation",
+            scene: "",
+            visualStyle: "the reference artwork's line weight, color palette and shading, crisp cel shadows on characters and layered painted backgrounds where consistent with the artwork",
+            characterRules: "Keep each character's facial proportions, eye design, hair silhouette and costume details distinct through turns and expression changes. Use clear key poses, deliberate pauses and subtle follow-through in hair and clothing. Only the assigned speaker mouths each line.",
+            cameraRules: "Follow each shot's framing and camera motion. For moving shots, use layered parallax while keeping drawn perspective and silhouettes stable.",
+            audioRules: "Use only the specified dialogue, narration, ambience and effects. Keep spoken lines in their original language. Leave unspecified sound layers silent.",
+            musicRules: "Use only explicitly requested music. Otherwise keep the score silent.",
+            continuity: "Carry poses, eyelines and movement direction across cuts. Keep contours, costume colors and shadow shapes consistent under unchanged lighting.",
+            avoid: "live-action skin texture, glossy 3D rendering, drifting facial features, flickering outlines, melting backgrounds, extra characters, invented speech, unrequested captions and watermarks",
+        },
+    },
 ];
 
 function hideWidget(item) {
@@ -382,7 +397,10 @@ function mediaTypeFor(file) {
 }
 
 function viewUrl(path) {
-    return api.apiURL(`/view?filename=${encodeURIComponent(path)}&type=input`);
+    const parts = path.replaceAll("\\", "/").split("/");
+    const params = new URLSearchParams({filename:parts.pop(), type:"input"});
+    if (parts.length) params.set("subfolder",parts.join("/"));
+    return api.apiURL(`/view?${params}`);
 }
 
 async function uploadFile(file) {
@@ -712,6 +730,8 @@ class DirectorUI {
         cancelAnimationFrame(this.layoutFrame);
         this.closeAliasMenu();
         this.previewModal?.remove();
+        this.libraryModal?.remove();
+        this.assetEditor?.remove();
         this.fileInput?.remove();
     }
 
@@ -826,21 +846,27 @@ class DirectorUI {
         return result;
     }
 
-    async runSegments() {
+    async runSegments(shotIds) {
         if (this.segmentBusy) return;
         this.segmentBusy = true;
         let submitted = 0;
         try {
             this.write();
+            const snapshot = JSON.stringify(this.data);
+            const base = this.basePromptWidget?.value || "";
             const response = await api.fetchApi("/lh/minimax_h3_director/segments", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ base_prompt: this.basePromptWidget?.value || "", duration: this.duration(), director_data: this.data }),
+                body: JSON.stringify({ base_prompt: base, duration: this.duration(), director_data: this.data, shot_ids: shotIds }),
             });
             const result = await response.json();
             if (!response.ok) throw new Error(result.error || "Segmentation failed");
+            if (shotIds && !result.individual_shots) throw new Error("请重启 ComfyUI 更新后端 / Restart ComfyUI before queueing selected shots.");
             const summary = result.segments.map((part) => `${part.index}. ${part.start}–${part.end}s (${part.duration}s) · ${part.shot_titles.join(" / ")}`).join("\n");
             if (!window.confirm(`分段方案 / Segment plan:\n${summary}\n\n将分别排队生成，不合并。各段独立，不能保证无缝连续。\n原时间线不变；外部完整提示词中的手写时间不会自动改写。\nQueue these independent clips?`)) return;
             const graph = await app.graphToPrompt();
+            if (snapshot !== JSON.stringify(this.data) || base !== (this.basePromptWidget?.value || "")) {
+                throw new Error("导演台内容已变化，请重新确认 / Timeline changed. Review the batch again.");
+            }
             const id = String(this.node.id);
             if (!graph.output[id]) throw new Error("Director is bypassed, muted or disconnected from output nodes.");
             const dependent = new Set([id]);
@@ -874,6 +900,8 @@ class DirectorUI {
                 const workflow = JSON.parse(JSON.stringify(graph.workflow));
                 const stored = workflow.nodes?.find((node) => String(node.id) === id);
                 if (stored) {
+                    // A queued clip is not a new version of the entire project.
+                    if (stored.properties) delete stored.properties.h3Project;
                     stored.widgets_values[0] = part.duration;
                     stored.widgets_values[2] = JSON.stringify(part.director_data);
                     if (stored.widgets_values_named) {
@@ -894,18 +922,42 @@ class DirectorUI {
         finally { this.segmentBusy = false; this.render(); }
     }
 
-    async saveProject(asNew = false) {
+    async saveProject(asNew = false, blank = false) {
         if (this.projectBusy) return;
         const current = asNew ? null : this.node.properties?.h3Project;
-        const name = current?.name || window.prompt(this.isChinese() ? "项目名称（保存当前导演台内容）" : "Project name (save current Director)");
+        const name = current?.name || window.prompt(this.isChinese() ? "项目名称" : "Project name");
         if (!name?.trim()) return;
+        if (blank && !window.confirm(this.isChinese() ? "新建空白项目将替换当前内容。未保存的修改会丢失，继续？" : "Replace current contents with a blank project? Unsaved changes will be lost.")) return;
         this.projectBusy = true;
         try {
             this.write();
+            const plan = blank ? emptyPlan(5) : this.data;
+            if (blank) {
+                plan.settings.uiLanguage = this.data.settings.uiLanguage;
+                plan.settings.uiFontSize = this.data.settings.uiFontSize;
+                plan.shots.push(defaultShot(5));
+            }
+            const before = JSON.stringify(this.data);
             const saved = await this.projectRequest({ action: "save", id: current?.id, revision: current?.revision || "", name,
-                director_data: this.data, base_prompt: this.basePromptWidget?.value || "", duration: this.duration(),
+                director_data: plan, base_prompt: blank ? "" : this.basePromptWidget?.value || "", duration: blank ? 5 : this.duration(),
                 node_settings: Object.fromEntries(["width", "height", "ref_image_size"].map((key) => [key, widget(this.node, key)?.value])),
             });
+            if (blank) {
+                if (before !== JSON.stringify(this.data)) {
+                    window.alert("项目已创建，当前编辑已保留。请从项目列表打开。 / Project created. Open it from Projects.");
+                    return;
+                }
+                this.data = normalizeData(plan, 5);
+                this.durationWidget.value = 5;
+                this.basePromptWidget.value = "";
+                this.selection = { kind: "shot", id: plan.shots[0].id };
+                this.activeShotId = this.selection.id;
+                this.activeRefId = null;
+                this.batchShots = new Set();
+                this.inspector = "assets";
+                this.playhead = this.libraryPage = 0;
+                this.libraryFilter = this.librarySearch = "";
+            }
             this.node.properties ||= {};
             this.node.properties.h3Project = { id: saved.id, name: saved.name, revision: saved.revision };
             this.status = `${this.isChinese() ? "项目已保存" : "Project saved"}: ${saved.name} · v${Number(saved.revision)}`;
@@ -956,6 +1008,10 @@ class DirectorUI {
                     try {
                         const saved = await fetchRecord();
                         this.data = normalizeData(saved.director_data, saved.duration);
+                        this.batchShots = new Set();
+                        this.inspector = "assets";
+                        this.playhead = 0;
+                        this.tab = "timeline";
                         if (this.durationWidget) this.durationWidget.value = saved.duration;
                         if (this.basePromptWidget) this.basePromptWidget.value = saved.base_prompt;
                         for (const [key, value] of Object.entries(saved.node_settings || {})) {
@@ -1075,11 +1131,15 @@ class DirectorUI {
     select(kind, id) {
         this.selection = { kind, id };
         if (kind === "shot") this.activeShotId = id;
-        if (kind === "ref") this.activeRefId = id;
+        if (kind === "ref") {
+            this.activeRefId = id;
+            this.inspector = "assets";
+        }
         this.render();
     }
 
     addReference(type, timelinePinned = false) {
+        this.inspector = "assets";
         const ref = defaultReference(this.duration(), type, this.data.references.length + 1);
         ref.timelinePinned = timelinePinned;
         this.data.references.push(ref);
@@ -1090,6 +1150,7 @@ class DirectorUI {
     }
 
     pinReference(refId, time = null) {
+        this.inspector = "assets";
         const ref = this.find("ref", refId);
         if (!ref) return;
         ref.timelinePinned = true;
@@ -1195,6 +1256,7 @@ class DirectorUI {
                     }
                     ref.type = type;
                     ref.enabled = true;
+                    delete ref.libraryId;
                     ref.sourcePath = path;
                     ref.sourceDuration = duration;
                     ref.trimStart = 0;
@@ -1210,6 +1272,7 @@ class DirectorUI {
                     }
                     if (type === "audio") await this.waveform(path, ref);
                     this.selection = { kind: "ref", id: ref.id };
+                    this.inspector = "assets";
                     this.activeRefId = ref.id;
                 }
                 this.status = `${file.name} ready${duration > 15 ? "; crop limited to first 15s" : ""}.`;
@@ -1236,9 +1299,9 @@ class DirectorUI {
         const start = Math.max(0, ...sorted.map((item) => Number(item.end || 0)));
         const previousLength = latest ? Number(latest.end || 0) - Number(latest.start || 0) : this.duration();
         const length = clamp(previousLength || 5, 1, 5);
-        const end = Math.min(60, start + length);
+        const end = Math.min(86400, start + length);
         if (end - start < 1 / FPS) {
-            this.status = "The 60-second timeline limit has been reached.";
+            window.alert(this.isChinese() ? "已达到 24 小时时间线上限。" : "24-hour timeline limit reached.");
             this.render();
             return;
         }
@@ -1250,6 +1313,7 @@ class DirectorUI {
         this.syncDurationToShots();
         this.write();
         this.render();
+        this.host.querySelector?.(".h3d-shot-row.current")?.scrollIntoView({ block: "nearest" });
     }
 
     shotNeighbors(shot) {
@@ -1275,6 +1339,7 @@ class DirectorUI {
             if (this.activeRefId === id) this.activeRefId = this.data.references[Math.min(index, this.data.references.length - 1)]?.id || null;
         }
         if (kind === "shot") {
+            this.batchShots?.delete(id);
             for (const ref of this.data.references) {
                 const legacyMatch = ref.timelinePinned
                     && !ref.timelineShotId
@@ -1352,6 +1417,7 @@ class DirectorUI {
             if (!valid.includes(item.audioRetention)) item.audioRetention = "auto";
         }
         this.write();
+        if (target === "settings" && ["codecopsd", "codec_pruning"].includes(field)) this.render();
         if (["edit", "replacement"].includes(target) && element.tagName !== "TEXTAREA" && element.type !== "text") this.render();
         if (["type", "pairedVideoId", "mediaMode", "frameRole", "promptMode", "uiMode", "audioMode", "speakerRefId", "directionMode", "promptOverrideEnabled", "cameraAuto", "audioAuto", "transitionAuto", "start", "end", "trimStart", "trimEnd"].includes(field)) this.render();
     }
@@ -1380,6 +1446,8 @@ class DirectorUI {
         const uiLanguage = this.data.settings.uiLanguage;
         const uiFontSize = this.data.settings.uiFontSize;
         this.data = presetPlan(name, this.duration());
+        this.batchShots = new Set();
+        this.inspector = "assets";
         this.data.settings.uiLanguage = uiLanguage;
         this.data.settings.uiFontSize = uiFontSize;
         this.selection = this.data.shots[0] ? { kind: "shot", id: this.data.shots[0].id } : null;
@@ -1599,7 +1667,7 @@ class DirectorUI {
         const timelineState = promptActive ? "Auto from @prompt" : ref.timelinePinned ? "Timeline only · add @alias to send" : onTimeline ? "Auto from @prompt" : "Drag to timeline";
         return `<article class="h3d-source-card ${selected ? "selected" : ""}" data-source-card data-id="${esc(ref.id)}" draggable="true">
             <div class="h3d-source-head"><b>@${esc(ref.name)}</b>${mode}<span class="h3d-source-type">${esc(ref.type)}</span><small class="h3d-timeline-state">${timelineState}</small></div><div class="h3d-source-preview">${this.sourcePreview(ref)}</div>${crop}
-            <div class="h3d-source-actions"><button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${ref.type}">${ref.sourcePath ? "Replace" : "Attach"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button><button class="danger" data-action="clear-media" data-id="${esc(ref.id)}">Delete</button>` : ""}${ref.timelinePinned ? `<button data-action="unpin-ref" data-id="${esc(ref.id)}">Remove from timeline</button>` : ""}</div>
+            <div class="h3d-source-actions">${this.saveAssetButton(ref)}<button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${ref.type}">${ref.sourcePath ? "Replace" : "Attach"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button><button class="danger" data-action="clear-media" data-id="${esc(ref.id)}">Delete</button>` : ""}${ref.timelinePinned ? `<button data-action="unpin-ref" data-id="${esc(ref.id)}">Remove from timeline</button>` : ""}</div>
         </article>`;
     }
 
@@ -1612,7 +1680,7 @@ class DirectorUI {
         this.libraryPage = clamp(this.libraryPage || 0, 0, pages - 1);
         const cards = refs.slice(this.libraryPage * 24, (this.libraryPage + 1) * 24).map((ref) => this.sourceCard(ref)).join("");
         return `<section class="h3d-source-panel" data-drop-zone><div class="h3d-source-title"><b>Source Media</b><span>Upload / drop / paste real files · crop here affects decoded source only</span><span class="h3d-spacer"></span><em>${esc(this.status)}</em></div>
-            <div class="h3d-source-buttons"><button data-action="upload-new" data-type="image">+ Image</button><button data-action="upload-new" data-type="video">+ Video</button><button data-action="upload-new" data-type="audio">+ Audio</button></div>
+            <div class="h3d-source-buttons"><button data-action="upload-new" data-type="image">+ Image</button><button data-action="upload-new" data-type="video">+ Video</button><button data-action="upload-new" data-type="audio">+ Audio</button><button data-action="global-library">★ ${this.isChinese() ? "全局素材库" : "Global library"}</button></div>
             <div class="h3d-source-buttons"><select data-library-filter><option value="">全部素材 / All (${this.data.references.length})</option>${options(PURPOSES, this.libraryFilter, {identity:"人设 / Character",scene:"场景 / Scene",composition:"构图 / Composition",music:"BGM",voice:"语音 / Voice",sfx:"音效 / SFX"})}</select><input data-library-search placeholder="搜索素材 / Search assets" value="${esc(this.librarySearch || "")}"><button data-library-page="-1">◀</button><span>${this.libraryPage + 1} / ${pages} · ${refs.length}</span><button data-library-page="1">▶</button></div>
             ${this.data.settings.uiMode === "director" ? `<label class="h3d-thumbnail-control">${this.isChinese() ? "缩略图大小" : "Thumbnail size"}<input type="range" data-thumbnail-size min="120" max="360" step="20" value="${thumbnailSize}"><output data-thumbnail-label>${thumbnailSize}px</output></label>` : ""}
             <div class="h3d-source-cards" style="--h3d-thumbnail-size:${thumbnailSize}px">${cards || '<div class="h3d-source-empty wide">Drop images, video, or audio here.</div>'}</div></section>`;
@@ -1644,7 +1712,7 @@ class DirectorUI {
         const purposeValues = Object.keys(purposeLabels);
         if (!purposeValues.includes(ref.purpose)) purposeValues.push(ref.purpose);
         return `<article class="h3d-simple-subject">
-            <div class="h3d-simple-card-head"><b>@${esc(ref.name)}</b><small>${esc(ref.type)} · ${esc(sourceName)}</small><span class="h3d-spacer"></span><button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${esc(ref.type)}">${ref.sourcePath ? "Replace" : "Attach"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button>` : ""}<button class="danger" data-action="remove" data-kind="ref" data-id="${esc(ref.id)}">Delete</button></div>
+            <div class="h3d-simple-card-head"><b>@${esc(ref.name)}</b><small>${esc(ref.type)} · ${esc(sourceName)}</small><span class="h3d-spacer"></span>${this.saveAssetButton(ref)}<button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${esc(ref.type)}">${ref.sourcePath ? "Replace" : "Attach"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button>` : ""}<button class="danger" data-action="remove" data-kind="ref" data-id="${esc(ref.id)}">Delete</button></div>
             <div class="h3d-grid h3d-simple-subject-fields">
                 ${this.input("ref", ref.id, "name", "Name / @alias", ref.name)}
                 ${this.input("ref", ref.id, "subject", "Subject name", ref.subject, false, "text", "young woman / cafe / product")}
@@ -1740,14 +1808,14 @@ class DirectorUI {
                 <label><input type="checkbox" data-target="replacement" data-id="${esc(row.id)}" data-field="characterSheet" ${row.characterSheet ? "checked" : ""}> 角色卡／多视图（同一人物）</label>
                 ${this.textarea("replacement", row.id, "target", "原视频中替换谁", row.target, "描述衣着、发型和首次出现的位置；需要时补充镜头中的辨认线索。")}
                 ${this.textarea("replacement", row.id, "scope", "替换哪些属性", row.scope, "例如：脸、头发、服装、配饰；身体动作沿用源视频。")}</div>
-                ${ref ? `<div class="h3d-simple-top"><div><div class="h3d-source-preview">${this.sourcePreview(ref)}</div><button data-action="upload-replacement" data-id="${esc(row.id)}">上传／替换角色图</button></div><div>${this.textarea("ref", ref.id, "description", "角色外观描述", ref.description, "描述参考图中的人物外观与服装。")}</div></div>` : `<button data-action="upload-replacement" data-id="${esc(row.id)}">上传角色图</button>`}</section>`;
+                ${ref ? `<div class="h3d-simple-top"><div><div class="h3d-source-preview">${this.sourcePreview(ref)}</div><button data-action="upload-replacement" data-id="${esc(row.id)}">上传／替换角色图</button>${this.saveAssetButton(ref)}</div><div>${this.textarea("ref", ref.id, "description", "角色外观描述", ref.description, "描述参考图中的人物外观与服装。")}</div></div>` : `<button data-action="upload-replacement" data-id="${esc(row.id)}">上传角色图</button>`}</section>`;
         }).join("");
         const sound = [["dialogue", "对白／人声"], ["ambience", "环境音"], ["sfx", "音效"], ["music", "配乐"]].map(([field, label]) => `<div class="h3d-simple-panel">${select(field + "Mode", label, options(["source", "manual"], edit[field + "Mode"], { source: "沿用原视频内容", manual: "手动调整" }))}${edit[field + "Mode"] === "manual" ? this.textarea("edit", "", field, "调整说明（留空表示不生成此层）", edit[field] || "") : ""}</div>`).join("");
         const target = Math.max(1, Math.round(this.duration() * FPS));
         const aligned = 5 + 17 * Math.max(0, Math.ceil((target - 5) / 17));
         return `<div class="h3d-simple-view h3d-edit-view"><section class="h3d-simple-panel"><div class="h3d-row"><b>视频编辑／人物替换</b><span class="h3d-spacer"></span><button data-action="preview-prompt">预览编译提示词</button></div>
             <div class="h3d-grid">${select("sourceRefId", "源视频", choices(refs.filter((ref) => ref.type === "video"), edit.sourceRefId))}${toggle("followSource", "生成时长跟随源片段")}</div>
-            ${source ? `<div class="h3d-edit-source"><div><div class="h3d-source-preview h3d-edit-video-preview">${this.sourcePreview(source)}</div><button data-action="upload-ref" data-type="video" data-id="${esc(source.id)}">上传／替换源视频</button></div><div class="h3d-grid">${this.input("ref", source.id, "trimStart", "源片段开始（秒）", source.trimStart, false, "number")}${this.input("ref", source.id, "trimEnd", "源片段结束（秒）", source.trimEnd ?? source.sourceDuration, false, "number")}<label>参考音轨<select data-target="ref" data-id="${esc(source.id)}" data-field="mediaMode">${options(["video", "video_audio"], source.mediaMode, {video: "只参考画面", video_audio: "画面＋原音轨"})}</select></label></div></div>` : "<p>上传视频后，在上方选择源视频。</p>"}
+            ${source ? `<div class="h3d-edit-source"><div><div class="h3d-source-preview h3d-edit-video-preview">${this.sourcePreview(source)}</div><button data-action="upload-ref" data-type="video" data-id="${esc(source.id)}">上传／替换源视频</button>${this.saveAssetButton(source)}</div><div class="h3d-grid">${this.input("ref", source.id, "trimStart", "源片段开始（秒）", source.trimStart, false, "number")}${this.input("ref", source.id, "trimEnd", "源片段结束（秒）", source.trimEnd ?? source.sourceDuration, false, "number")}<label>参考音轨<select data-target="ref" data-id="${esc(source.id)}" data-field="mediaMode">${options(["video", "video_audio"], source.mediaMode, {video: "只参考画面", video_audio: "画面＋原音轨"})}</select></label></div></div>` : "<p>上传视频后，在上方选择源视频。</p>"}
             <p>24fps目标 ${target} 帧；H3生成 ${aligned} 帧，补 ${aligned - target} 帧。最终裁帧由现有输出管线处理。</p>
             <div class="h3d-row">${toggle("preserveMotion", "保留动作与互动")}${toggle("preserveCamera", "保留镜头与剪辑")}${toggle("preserveScene", "保留背景与灯光")}</div></section>
             <div class="h3d-addbar"><button data-action="upload-new" data-type="video">上传源视频</button><button data-action="upload-new" data-type="image">上传角色图</button><button data-edit-add>＋添加人物替换</button></div>
@@ -1774,6 +1842,35 @@ class DirectorUI {
         </div>`;
     }
 
+    projectRail(shots, active) {
+        const zh = this.isChinese();
+        const project = this.node.properties?.h3Project;
+        const count = shots.filter(shot => this.batchShots?.has(shot.id)).length;
+        const busy = this.segmentBusy || this.projectBusy;
+        return `<aside class="h3d-project-rail">
+            <header><span>${zh ? "项目" : "PROJECT"} ${project ? "· v" + Number(project.revision) : ""}</span>
+                <strong>${esc(project?.name || (zh ? "未保存项目" : "Unsaved project"))}</strong>
+                <small>${shots.length} ${zh ? "镜头" : "shots"} · ${this.data.references.length} ${zh ? "素材" : "assets"} · ${this.duration()}s</small>
+            </header>
+            <div class="h3d-project-actions">
+                <button data-project-action="open">${zh ? "打开项目" : "Open project"}</button>
+                <button data-project-action="blank">${zh ? "＋ 新建" : "+ New"}</button>
+                <button data-project-action="save">${zh ? "保存版本" : "Save version"}</button>
+                <button data-project-action="new">${zh ? "另存为" : "Save as"}</button>
+                <button data-project-action="history" ${project ? "" : "disabled"}>${zh ? "历史版本与提示词" : "Versions & prompts"}</button>
+            </div>
+            <div class="h3d-rail-line"><b>${zh ? "镜头" : "Shots"}</b><button data-check-all>${count && count === shots.length ? (zh ? "清空勾选" : "Clear") : (zh ? "全选" : "All")}</button><button data-action="add-shot">＋</button></div>
+            <div class="h3d-shot-list">${shots.map((shot, i) => `<div class="h3d-shot-row ${active?.id === shot.id ? "current" : ""}">
+                <input type="checkbox" data-batch-shot="${esc(shot.id)}" aria-label="${esc(shot.title)}" ${this.batchShots?.has(shot.id) ? "checked" : ""}>
+                <button data-open-shot="${esc(shot.id)}"><b>${String(i+1).padStart(2,"0")}　${esc(shot.title || "Shot")}</b><small>${Number(shot.start)} – ${Number(shot.end)} s</small></button>
+            </div>`).join("")}</div>
+            <footer><button class="h3d-primary" data-run-picked ${!count || busy ? "disabled" : ""}>${zh ? "逐镜排队" : "Queue separately"} · ${count}</button>
+                <button data-run-segments ${!shots.length || busy ? "disabled" : ""}>${zh ? "全片分段 · 15–18 秒" : "Segment all · 15–18s"}</button>
+                <small>${zh ? "勾选后逐镜输出，提交前可确认" : "One clip per checked shot. Review before queueing."}</small>
+            </footer>
+        </aside>`;
+    }
+
     timelineView() {
         const shots = [...this.data.shots].sort((a, b) => Number(a.start) - Number(b.start));
         const timelineRefs = this.timelineReferences();
@@ -1794,11 +1891,11 @@ class DirectorUI {
         const promptPanel = activeShot ? this.shotPromptPane(activeShot) : `<div class="h3d-inspector h3d-empty">Select or add a Shot to edit its prompt.</div>`;
         const selectedRef = selected && this.selection.kind === "ref" ? selected : this.find("ref", this.activeRefId);
         return `<div class="h3d-workspace">
-            <aside class="h3d-camera-sound-zone">${activeShot ? this.shotSettingsPane(activeShot) : `<div class="h3d-shot-pane h3d-empty">Select or add a Shot.</div>`}</aside>
+            ${this.projectRail(shots, activeShot)}
             <main class="h3d-work-main">
                 <section class="h3d-timeline-zone">
-                    <div class="h3d-tip"><b>Output direction timeline</b> — these ranges control prompt wording and shot structure, independently from source crop. Only references mentioned by an effective @alias are sent to H3; manually placed blocks are planning aids only.</div>
                     <div class="h3d-addbar">
+                        <b>${this.isChinese() ? "时间线" : "Timeline"}</b>
                         <button data-action="add-shot">+ Shot</button><button data-action="add-ref" data-type="image" data-timeline="true">+ Picture</button>
                         <button data-action="add-ref" data-type="video" data-timeline="true">+ Video</button><button data-action="add-ref" data-type="audio" data-timeline="true">+ Audio</button>
                         <span class="h3d-spacer"></span><label>Snap <select data-target="settings" data-field="snap">${options([0.0416667, 0.1, 0.25, 0.5, 1], Number(this.data.settings.snap), { 0.0416667: "1 frame", 0.1: "0.1s", 0.25: "0.25s", 0.5: "0.5s", 1: "1s" })}</select></label>
@@ -1812,9 +1909,14 @@ class DirectorUI {
                         <div class="h3d-playhead" style="left:calc(102px + (100% - 110px) * ${playhead / 100})"></div>
                     </div>
                 </section>
-                <section class="h3d-prompt-zone">${promptPanel}</section>
+                <section class="h3d-prompt-zone"><div class="h3d-rail-line"><b>${esc(activeShot?.title || "Shot")}</b><button data-inspector="settings">${this.isChinese() ? "镜头设置 →" : "Shot settings →"}</button></div>${promptPanel}</section>
             </main>
+            <div class="h3d-inspector-column">
+            <nav><button data-inspector="assets" class="${this.inspector !== "settings" ? "active" : ""}">${this.isChinese() ? "素材库" : "Assets"} · ${this.data.references.length}</button>
+            <button data-inspector="settings" class="${this.inspector === "settings" ? "active" : ""}">${this.isChinese() ? "镜头 / 音效 / 转场" : "Camera / Sound / Cuts"}</button></nav>
+            ${this.inspector === "settings" ? `<aside class="h3d-camera-sound-zone">${activeShot ? this.shotSettingsPane(activeShot) : "Select or add a Shot."}</aside>` : `
             <aside class="h3d-material-zone">${this.sourceMediaStrip()}<section class="h3d-inspector h3d-ref-detail"><b>${this.isChinese() ? "选中素材详情" : "Selected asset details"}</b>${selectedRef ? this.referenceInspector(selectedRef) : `<p>${this.isChinese() ? "点击上方缩略图查看详情" : "Select an asset above to view details"}</p>`}</section></aside>
+            `}</div>
         </div>`;
     }
 
@@ -2008,8 +2110,175 @@ class DirectorUI {
         this.render();
     }
 
-    previewMedia(refId) {
-        const ref = this.find("ref", refId);
+    saveAssetButton(ref) {
+        return ref.sourcePath ? `<button data-action="save-asset" data-id="${esc(ref.id)}">${this.isChinese() ? "保存到素材库" : "Save to library"}</button>` : "";
+    }
+
+    async openLibrary() {
+        const t = (zh, en) => this.isChinese() ? zh : en;
+        const modal = document.createElement("div");
+        this.libraryModal?.remove();
+        this.libraryModal = modal;
+        modal.className = "h3d-preview-modal";
+        const labels = {identity:"角色", scene:"场景", wardrobe:"服装", object:"道具", composition:"构图", style:"画风", motion:"动作", camera:"运镜", voice:"语音", music:"BGM", sfx:"音效", edit_source:"编辑源", text:"文字"};
+        modal.innerHTML = `<section class="h3d-preview-dialog h3d-catalog">
+            <div class="h3d-preview-head"><b>${t("全局素材库","Global library")}</b><span class="h3d-spacer"></span>
+            <button data-add disabled></button><button data-close>${t("关闭","Close")}</button></div>
+            <div class="h3d-preview-head">
+                <input type="search" placeholder="${t("搜索 @别名、描述、标签","Search names, descriptions, tags")}">
+                <select data-category><option value="">${t("全部分类","All categories")}</option>${options(PURPOSES,"",this.isChinese()?labels:{})}</select>
+                <select data-kind><option value="">${t("全部类型","All media")}</option>${options(REF_TYPES,"",this.isChinese()?{image:"图片",video:"视频",audio:"音频"}:{})}</select>
+                <select data-group></select><label><input type="checkbox"> ★ ${t("收藏","Favorites")}</label>
+            </div><div class="h3d-catalog-grid"></div><output>${t("正在载入…","Loading…")}</output></section>`;
+        document.body.append(modal);
+        const get = selector => modal.querySelector(selector);
+        const grid = get(".h3d-catalog-grid"), add = get("[data-add]"), group = get("[data-group]");
+        const selected = new Set();
+        const count = () => {
+            add.textContent = t("加入当前项目","Add to project") + ` (${selected.size})`;
+            add.disabled = !selected.size;
+        };
+        const draw = () => {
+            const query = get("[type=search]").value.toLowerCase().trim().replace(/^@/,"");
+            const kind = get("[data-kind]").value, category = get("[data-category]").value;
+            const favorites = get("[type=checkbox]").checked;
+            const filtered = this.globalAssets.filter(row => {
+                const r = row.ref;
+                return (!category || r.purpose === category) && (!kind || r.type === kind)
+                    && (!group.value || row.group === group.value) && (!favorites || row.favorite)
+                    && [r.name,r.subject,r.description,r.audioNotes,row.tags,row.group].join(" ").toLowerCase().includes(query);
+            });
+            get("output").textContent = filtered.length ? `${filtered.length} / ${this.globalAssets.length}` :
+                t("暂无匹配素材。可从当前素材详情点击「保存到素材库」。","No matches. Use Save to library in asset details.");
+            grid.innerHTML = filtered.map(({ref:r,id,thumbnail,favorite,group,tags}) =>
+                `<article data-entry="${esc(id)}"><label><input type="checkbox" ${selected.has(id)?"checked":""}> ${favorite?"★ ":""}<b>@${esc(r.name)}</b>
+                <div>${thumbnail ? `<img loading="lazy" src="${esc(viewUrl(thumbnail))}" alt="${esc(r.type)}">` : esc(r.type)}</div></label>
+                <small>${esc([this.isChinese()?labels[r.purpose]:r.purpose,group,tags].filter(Boolean).join(" · "))}</small>
+                <p title="${esc(r.description || r.audioNotes)}">${esc(r.description || r.audioNotes || r.subject)}</p>
+                <button data-op="preview">${t("预览","Preview")}</button> <button data-op="edit">${t("编辑","Edit")}</button> <button data-op="delete">${t("移除","Remove")}</button></article>`).join("");
+            count();
+        };
+        const refresh = () => {
+            const groups = [...new Set(this.globalAssets.map(row => row.group).filter(Boolean))].sort();
+            group.innerHTML = `<option value="">${t("全部分组","All groups")}</option>` + options(groups,group.value);
+            draw();
+        };
+        get("[data-close]").onclick = () => modal.remove();
+        get("[type=search]").oninput = draw;
+        modal.querySelectorAll("select, [type=checkbox]").forEach(el => el.onchange = draw);
+        grid.onchange = event => {
+            const id = event.target.closest("article").dataset.entry;
+            if (event.target.checked) selected.add(id); else selected.delete(id);
+            count();
+        };
+        grid.onclick = async event => {
+            const op = event.target.dataset.op;
+            if (!op) return;
+            const row = this.globalAssets.find(r => r.id === event.target.closest("article").dataset.entry);
+            if (op === "preview") this.previewMedia(null,row.ref);
+            if (op === "edit") this.editAsset(row.ref,row,refresh);
+            if (op === "delete" && window.confirm(t("仅移除库条目，保留文件及已有项目引用。","Remove entry only? Existing files and projects are kept.") + " @" + row.ref.name)) {
+                try {
+                    this.globalAssets = await this.projectRequest({action:"library_delete",id:row.id,revision:row.revision});
+                    selected.delete(row.id);
+                    refresh();
+                } catch (error) { get("output").textContent = error.message; }
+            }
+        };
+        add.onclick = () => {
+            const refs = this.importAssets(this.globalAssets.filter(row => selected.has(row.id)));
+            if (!refs.length) return;
+            modal.remove();
+            this.selection = {kind:"ref",id:refs[0].id};
+            this.inspector = "assets";
+            this.render();
+        };
+        count();
+        try { await this.refreshLibrary(); refresh(); }
+        catch (error) { get("output").textContent = error.message; }
+    }
+
+    importAssets(rows) {
+        const existing = [...this.data.references];
+        const names = new Set();
+        const aliases = (ref, name) => ref.type === "video" && ref.mediaMode === "video_audio" ? [name, name + "_audio"] : [name];
+        const reserve = ref => aliases(ref, ref.name.toLowerCase()).forEach(name => names.add(name));
+        existing.forEach(reserve);
+        const added = [], renamed = [], result = [];
+        for (const {id, ref} of rows) {
+            const local = existing.find(item => item.libraryId === id && item.enabled !== false && item.sourcePath);
+            if (local) { result.push(local); continue; }
+            const copy = {...defaultReference(this.duration(), ref.type), ...JSON.parse(JSON.stringify(ref)),
+                id: makeId("ref"), libraryId: id, enabled: true, start: 0, end: this.duration(),
+                timelinePinned: false, timelineShotId: "", pairedVideoId: "", speakerRefId: ""};
+            let index = 2;
+            while (aliases(copy, copy.name.toLowerCase()).some(name => names.has(name))) copy.name = ref.name + "_" + index++;
+            if (copy.name !== ref.name) renamed.push(`@${ref.name} → @${copy.name}`);
+            reserve(copy);
+            added.push(copy);
+            result.push(copy);
+        }
+        if (renamed.length && !window.confirm((this.isChinese() ? "别名冲突，使用以下新名称？" : "Alias conflict. Use these names?") + "\n" + renamed.join("\n"))) return [];
+        this.data.references.push(...added);
+        if (result.length) {
+            this.activeRefId = result[0].id;
+            this.librarySearch = this.libraryFilter = "";
+            this.libraryPage = Math.floor(this.data.references.indexOf(result[0]) / 24);
+            this.write();
+        }
+        return result;
+    }
+
+    async refreshLibrary() {
+        const request = this.projectRequest({action:"library_list"});
+        this.libraryRequest = request;
+        const rows = await request;
+        if (this.libraryRequest === request) this.globalAssets = rows;
+    }
+
+    editAsset(ref, row, onSaved) {
+        const t = (zh, en) => this.isChinese() ? zh : en;
+        const modal = document.createElement("div");
+        this.assetEditor?.remove();
+        this.assetEditor = modal;
+        modal.className = "h3d-preview-modal";
+        modal.innerHTML = `<form class="h3d-preview-dialog h3d-catalog h3d-asset-form">
+            <b>${row ? t("编辑全局素材", "Edit library asset") : t("保存到全局素材库", "Save to library")}</b>
+            <label>${t("名称 / @别名", "Name / @alias")}<input name="alias" required value="${esc(ref.name)}"></label>
+            <label>${t("主体", "Subject")}<input name="subject" value="${esc(ref.subject)}"></label>
+            <label>${t("描述 / 提示词", "Description / prompt")}<textarea rows="5" name="description">${esc(ref.description)}</textarea></label>
+            <label>${t("分组", "Group")}<input name="group" value="${esc(row?.group)}"></label>
+            <label>${t("标签", "Tags")}<input name="tags" value="${esc(row?.tags)}"></label>
+            <label><input type="checkbox" name="favorite" ${row?.favorite ? "checked" : ""}> ★ ${t("收藏", "Favorite")}</label>
+            <small>${t("保留素材设定与裁剪。镜头时间和跨素材绑定不带入新项目。", "Keeps reference settings and crop, not shot timing or links to other assets.")}</small>
+            <output></output><div><button type="button">${t("取消","Cancel")}</button> <button type="submit">${t("保存","Save")}</button></div></form>`;
+        const form = modal.querySelector("form");
+        form.querySelector("button").onclick = () => modal.remove();
+        form.onsubmit = async event => {
+            event.preventDefault();
+            const fields = Object.fromEntries(new FormData(form));
+            const button = form.querySelector("[type=submit]");
+            button.disabled = true;
+            try {
+                this.globalAssets = await this.projectRequest({action:"library_save", id:row?.id, revision:row?.revision,
+                    ref:{...ref, name:fields.alias, subject:fields.subject, description:fields.description},
+                    group:fields.group, tags:fields.tags, favorite:!!fields.favorite});
+                this.libraryRequest = null;
+                modal.remove();
+                if (onSaved) onSaved();
+                else {
+                    this.status = t("已入库", "Saved") + " · @" + fields.alias;
+                    this.render();
+                }
+            } catch (error) {
+                form.querySelector("output").textContent = error.message;
+                button.disabled = false;
+            }
+        };
+        document.body.append(modal);
+    }
+
+    previewMedia(refId, ref = this.find("ref", refId)) {
         if (!ref?.sourcePath) return;
         this.previewModal?.remove();
         const url = viewUrl(ref.sourcePath);
@@ -2067,6 +2336,12 @@ class DirectorUI {
             candidates.push({ alias: `@${ref.name}`, tag: "<Ref>", detail: `${ref.type} · ${ref.purpose}` });
             if (ref.type === "video" && ref.mediaMode === "video_audio") candidates.push({ alias: `@${ref.name}_Audio`, tag: "<Audio>", detail: "paired video audio" });
         }
+        for (const row of this.globalAssets || []) {
+            if (this.data.references.some(r => r.libraryId === row.id && r.enabled !== false && r.sourcePath)) continue;
+            const ref = row.ref;
+            candidates.push({alias:"@" + ref.name, tag:this.isChinese() ? "全局库" : "Library",
+                detail:[ref.type,row.group,ref.subject].filter(Boolean).join(" · "), row});
+        }
         return candidates;
     }
 
@@ -2102,15 +2377,22 @@ class DirectorUI {
         menu.style.width = `${Math.max(220, elementRect.width / scale)}px`;
         menu.innerHTML = candidates.map((item, index) => `<button type="button" data-alias-index="${index}"><b>${esc(item.alias)}</b><span>${esc(item.tag)}</span><small>${esc(item.detail)}</small></button>`).join("");
         const choose = (candidate) => {
+            const alias = candidate.row ? this.importAssets([candidate.row])[0]?.name : null;
+            if (candidate.row && !alias) return;
+            const token = alias ? "@" + alias : candidate.alias;
             const tokenStart = caret - match[0].length;
             const suffix = element.value.slice(caret);
             const separator = suffix.startsWith(" ") || !suffix ? "" : " ";
-            element.value = element.value.slice(0, tokenStart) + candidate.alias + separator + suffix;
-            const nextCaret = tokenStart + candidate.alias.length + separator.length;
+            element.value = element.value.slice(0, tokenStart) + token + separator + suffix;
+            const nextCaret = tokenStart + token.length + separator.length;
             element.setSelectionRange(nextCaret, nextCaret);
             this.updateField(element);
             this.closeAliasMenu();
             this.render();
+            const field = [...this.host.querySelectorAll("[data-target][data-field]")].find(item =>
+                item.dataset.target === element.dataset.target && item.dataset.id === element.dataset.id && item.dataset.field === element.dataset.field);
+            field?.focus({preventScroll:true});
+            field?.setSelectionRange(nextCaret, nextCaret);
         };
         menu.querySelectorAll("button").forEach((button, index) => button.addEventListener("mousedown", (event) => {
             event.preventDefault();
@@ -2153,7 +2435,7 @@ class DirectorUI {
                 </div>
             </div>` : "";
         const sourceName = ref.sourcePath ? ref.sourcePath.split("/").pop() : "No file attached";
-        return `<div class="h3d-inspector-head"><strong>Reference · @${esc(ref.name)}</strong><span class="h3d-spacer"></span><button class="danger" data-action="remove" data-kind="ref" data-id="${esc(ref.id)}">Delete</button></div>
+        return `<div class="h3d-inspector-head"><strong>Reference · @${esc(ref.name)}</strong><span class="h3d-spacer"></span>${this.saveAssetButton(ref)}<button class="danger" data-action="remove" data-kind="ref" data-id="${esc(ref.id)}">Delete</button></div>
             <div class="h3d-media-row"><b>Source:</b><code title="${esc(ref.sourcePath)}">${esc(sourceName)}</code><span class="h3d-spacer"></span><button data-action="upload-ref" data-id="${esc(ref.id)}" data-type="${ref.type}">${ref.sourcePath ? "Replace" : "Attach file"}</button>${ref.sourcePath ? `<button data-action="preview-media" data-id="${esc(ref.id)}">Preview</button><button class="danger" data-action="clear-media" data-id="${esc(ref.id)}">Delete</button>` : ""}</div>
             <div class="h3d-grid">
                 ${this.input("ref", ref.id, "name", "Name / @alias", ref.name)}
@@ -2242,13 +2524,14 @@ class DirectorUI {
             : `<option value="">${this.isChinese() ? "没有已保存模板" : "No saved templates"}</option>`;
         return `<section class="h3d-shot-pane h3d-shot-settings">
             <div class="h3d-pane-title"><b>Shot controls</b><small>${esc(shot.title || "Shot")}</small><span class="h3d-spacer"></span><button class="danger" data-action="remove" data-kind="shot" data-id="${esc(shot.id)}">Delete</button></div>
+            <details data-fold="shot-templates" ${this.expandedSections.has("shot-templates") ? "open" : ""}><summary>${zh ? "镜头模板" : "Shot templates"}</summary>
             <div class="h3d-template-bar">
                 <input type="text" data-template-name value="${esc(this.selectedTemplate || "")}" placeholder="${this.isChinese() ? "模板名称" : "Template name"}">
                 <select data-template-select><option value="">${this.isChinese() ? "已保存模板" : "Saved templates"}</option>${templateOptions}</select>
                 <button data-action="save-shot-template" data-id="${esc(shot.id)}">Save template</button>
                 <button data-action="load-shot-template" data-id="${esc(shot.id)}">Load template</button>
                 <button data-action="delete-shot-template">Delete template</button>
-            </div><small class="h3d-template-message">${esc(this.templateMessage || "")}</small>
+            </div><small class="h3d-template-message">${esc(this.templateMessage || "")}</small></details>
             <div class="h3d-shot-time-grid">
                 ${this.input("shot", shot.id, "title", "Shot label", shot.title)}
                 ${this.input("shot", shot.id, "start", "Start (s)", shot.start, false, "number")}
@@ -2327,6 +2610,26 @@ class DirectorUI {
         </section>`;
     }
 
+    codecControls() {
+        const s = this.data.settings;
+        if (!s.codecopsd) return "";
+        const zh = this.isChinese();
+        const mode = s.codec_pruning || "default";
+        const sizes = ["Adjusted (CodecOPSD)", "Official setting", "Exact input size"];
+        const sizeLabels = zh ? { "Adjusted (CodecOPSD)": "自动调整", "Official setting": "官方尺寸", "Exact input size": "输入原尺寸" } : {};
+        const select = (field, label, values, labels) => `<label class="h3d-font-control">${label}
+            <select data-target="settings" data-field="${field}">${options(values, s[field] ?? values[0], labels)}</select></label>`;
+        return `<div class="h3d-toolbar" style="flex-wrap:wrap">
+            ${select("codec_pruning", zh ? "裁剪模式" : "Pruning", ["default", "priority", "threshold", "off"], zh ? { default: "自动", priority: "固定比例", threshold: "按阈值", off: "关闭" } : {})}
+            ${mode === "priority" ? `<label class="h3d-font-control">${zh ? "视频裁剪率 %" : "Video drop %"}<input type="number" min="5" max="95" step="1" data-target="settings" data-field="drop_rate" value="${esc(s.drop_rate ?? 66)}"></label>` : ""}
+            ${mode === "off" ? "" : `<label><input type="checkbox" data-target="settings" data-field="vlm_drop" ${s.vlm_drop !== false ? "checked" : ""}> ${zh ? "VLM 裁剪" : "VLM drop"}</label>`}
+            ${select("picture_size", zh ? "参考图尺寸" : "Picture size", sizes, sizeLabels)}
+            ${select("video_size", zh ? "参考视频尺寸" : "Video size", sizes, sizeLabels)}
+            ${select("vlm_precision", zh ? "VLM 精度" : "VLM precision", ["bf16", "fp32"])}
+            <small>${zh ? "仅用于导演台直出 positive / latent，替代 ref_image_size。启用裁剪时请在其他 LoRA 后接 CodecOPSD LoRA。" : "Direct positive / latent only. Replaces ref_image_size. For pruning, connect CodecOPSD LoRA after other LoRAs."}</small>
+        </div>`;
+    }
+
     referencesView() {
         const presentation = this.referencePresentation();
         const rows = this.data.references.map((ref, index) => {
@@ -2363,6 +2666,29 @@ class DirectorUI {
     }
 
     bind() {
+        this.host.querySelectorAll("[data-inspector]").forEach(button => button.onclick = () => {
+            this.inspector = button.dataset.inspector;
+            this.render();
+        });
+        this.host.querySelectorAll("[data-open-shot]").forEach(button => button.onclick = () => {
+            this.select("shot", button.dataset.openShot);
+        });
+        this.host.querySelectorAll("[data-batch-shot]").forEach(box => box.onchange = () => {
+            this.batchShots ||= new Set();
+            if (box.checked) this.batchShots.add(box.dataset.batchShot);
+            else this.batchShots.delete(box.dataset.batchShot);
+            this.render();
+        });
+        const all = this.host.querySelector("[data-check-all]");
+        if (all) all.onclick = () => {
+            const ids = this.data.shots.map(shot => shot.id);
+            this.batchShots = new Set(ids.every(id => this.batchShots?.has(id)) ? [] : ids);
+            this.render();
+        };
+        this.host.querySelector("[data-run-picked]")?.addEventListener("click", () => {
+            const ids = this.data.shots.map(shot => shot.id).filter(id => this.batchShots?.has(id));
+            if (ids.length) void this.runSegments(ids);
+        });
         this.host.querySelector("[data-thumbnail-size]")?.addEventListener("input", (event) => {
             const size = clamp(Number(event.target.value), 120, 360);
             this.data.settings.thumbnailSize = size;
@@ -2374,7 +2700,8 @@ class DirectorUI {
         this.host.querySelector("[data-run-segments]")?.addEventListener("click", () => void this.runSegments());
         this.host.querySelectorAll("[data-project-action]").forEach((button) => button.onclick = () => {
             const action = button.dataset.projectAction;
-            if (action === "save" || action === "new") void this.saveProject(action === "new");
+            if (action === "blank") void this.saveProject(true, true);
+            else if (action === "save" || action === "new") void this.saveProject(action === "new");
             else void this.browseProjects(action === "history");
         });
         this.host.querySelector("[data-library-filter]")?.addEventListener("change", (event) => {
@@ -2435,6 +2762,14 @@ class DirectorUI {
             this.render();
         }));
         this.host.querySelectorAll('input[data-target="shot"][type="text"],textarea[data-target="shot"],input[data-target="shot-global"][type="text"],textarea[data-target="shot-global"]').forEach((element) => {
+            element.addEventListener("focus", async () => {
+                if (Date.now() - (this.lastLibraryCheck || 0) < 3000) return;
+                this.lastLibraryCheck = Date.now();
+                try {
+                    await this.refreshLibrary();
+                    if (document.activeElement === element && /@[\p{L}\p{N}_.-]*$/u.test(element.value.slice(0, element.selectionStart))) this.showAliasMenu(element);
+                } catch (error) { this.status = error.message; }
+            });
             element.addEventListener("input", () => this.showAliasMenu(element));
             element.addEventListener("click", () => this.showAliasMenu(element));
             element.addEventListener("keydown", (event) => {
@@ -2469,6 +2804,8 @@ class DirectorUI {
             else if (action === "attach-audio") this.chooseMedia("audio", button.dataset.id, true);
             else if (action === "clear-media") this.clearMedia(button.dataset.id);
             else if (action === "preview-media") this.previewMedia(button.dataset.id);
+            else if (action === "global-library") this.openLibrary();
+            else if (action === "save-asset") this.editAsset(this.find("ref",button.dataset.id));
             else if (action === "unpin-ref") this.unpinReference(button.dataset.id);
             else if (action === "clear-attached") this.clearMedia(button.dataset.id, true);
             else if (action === "language") this.toggleLanguage();
@@ -2570,8 +2907,10 @@ class DirectorUI {
     }
 
     render() {
+        const scroll = [".h3d-shot-list", ".h3d-source-cards", ".h3d-timeline-zone", ".h3d-camera-sound-zone", ".h3d-ref-detail", ".h3d-prompt-zone"].map(selector => [selector, this.host.querySelector?.(selector)?.scrollTop || 0]);
         this.closeAliasMenu();
         const editMode = this.data.settings.uiMode === "edit";
+        const studio = this.data.settings.uiMode === "director" && this.tab === "timeline";
         if (editMode) {
             this.data.edit ||= defaultEdit();
             const source = this.data.references.find((ref) => ref.id === this.data.edit.sourceRefId && ref.type === "video" && ref.enabled !== false);
@@ -2589,6 +2928,19 @@ class DirectorUI {
             ? `<option value="simple_single">Single-character performance</option><option value="simple_dual">Two-person dialogue</option><option value="simple_silent">Silent action</option><option value="simple_scene">Environment showcase</option><option value="simple_product">Product showcase</option><option value="simple_multi">Three-shot short</option>`
             : `<option value="performance">Character + voice performance</option><option value="motion">Identity + motion transfer</option><option value="product">Product advertisement</option><option value="remix">Video edit / replacement</option>`;
         this.host.innerHTML = `<style>
+            .h3d-preview-dialog.h3d-catalog{font:15px system-ui;gap:12px;padding:18px;overflow:auto}
+            .h3d-catalog .h3d-preview-head{display:flex;flex-wrap:wrap;gap:8px}
+            .h3d-catalog :is(input,textarea,select,button){background:#1d2837;color:#e7edf5;border:1px solid #45576b;border-radius:5px;padding:6px;font:inherit;max-width:100%;box-sizing:border-box}
+            .h3d-catalog :is(input[type=search],.h3d-spacer){flex:1}
+            .h3d-catalog button{cursor:pointer}.h3d-catalog button:hover,.h3d-catalog button[data-add]:enabled{background:#54438b}.h3d-catalog button:disabled{opacity:.5}
+            .h3d-catalog-grid{flex:1;min-height:120px;display:grid;grid-template-columns:repeat(auto-fill,minmax(218px,1fr));align-content:start;gap:10px;overflow:auto}
+            .h3d-catalog-grid article{background:#1a222d;border:1px solid #384454;border-radius:7px;padding:10px;overflow-wrap:anywhere}
+            .h3d-catalog-grid article:has(:checked){border-color:#b3a2ff;background:#2b2644}
+            .h3d-catalog-grid label{cursor:pointer}.h3d-catalog-grid label div{display:grid;place-items:center;height:146px;background:#090d14;border-radius:4px;margin:8px 0}
+            .h3d-catalog-grid img{width:100%;height:146px;object-fit:contain}.h3d-catalog-grid p{line-height:1.4;height:2.8em;overflow:hidden;margin:6px 0}
+            .h3d-catalog small{color:#a7bad0}.h3d-catalog output{color:#eec987}
+            .h3d-catalog.h3d-asset-form{width:min(540px,88vw);height:auto;max-height:85vh}
+            .h3d-asset-form :is(input:not([type=checkbox]),textarea){display:block;width:100%;margin-top:4px}
             .h3d-edit-view label{display:flex;flex-direction:column;gap:5px}.h3d-edit-view label:has(input[type=checkbox]){flex-direction:row;align-items:center}.h3d-edit-view input[type=checkbox]{width:auto}.h3d-edit-view .h3d-row{flex-wrap:wrap}.h3d-edit-view .h3d-simple-panel{overflow-wrap:anywhere}.h3d-edit-source{display:flex;flex-direction:column;gap:10px;margin-top:8px}.h3d-edit-view .h3d-edit-video-preview{width:100%;height:clamp(260px,34vw,520px)}
             .h3d{position:relative;width:100%;height:auto;min-height:0;box-sizing:border-box;overflow:visible;background:#111419;color:#e5e7eb;font:${uiFontSize}px system-ui,sans-serif;padding:8px}.h3d *{box-sizing:border-box}.h3d button,.h3d select,.h3d input,.h3d textarea{font-family:inherit;font-size:inherit}
             .h3d-toolbar,.h3d-addbar,.h3d-inspector-head,.h3d-row{display:flex;align-items:center;gap:6px}.h3d-toolbar{position:sticky;top:0;z-index:20;background:#1d222b;border:1px solid #343c49;border-radius:8px;padding:6px;margin-bottom:8px}.h3d-font-control{display:flex;align-items:center;gap:5px;color:#aeb8c5;white-space:nowrap}.h3d-font-control select{padding:4px 6px}.h3d .h3d-font-control input{width:76px;padding:5px 6px}
@@ -2614,7 +2966,27 @@ class DirectorUI {
             <style>
                 .h3d-landscape{display:flex;flex-direction:column;overflow:hidden}
                 .h3d-landscape>.h3d-toolbar{flex-shrink:0;position:static;flex-wrap:wrap}
-                .h3d-landscape>.h3d-workspace{flex:1;min-height:0;grid-template-columns:minmax(0,2fr) minmax(0,4fr) minmax(0,4fr);align-items:stretch;overflow:hidden}
+                .h3d-landscape>.h3d-workspace{flex:1;min-height:0;grid-template-columns:minmax(260px,18fr) minmax(0,49fr) minmax(0,33fr);align-items:stretch;overflow:hidden}
+                .h3d-project-rail,.h3d-inspector-column{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+                .h3d-project-rail{background:#131a23;border:1px solid #303c4c;border-radius:8px;padding:12px;font-size:.9em}
+                .h3d-project-rail header,.h3d-project-rail footer{display:grid;gap:5px}
+                .h3d-project-rail header span,.h3d-project-rail small{color:#9baec4}
+                .h3d-project-rail strong,.h3d-shot-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+                .h3d-project-actions,.h3d-inspector-column nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+                .h3d-project-actions button:last-child{grid-column:1/-1}
+                .h3d-rail-line{display:flex;align-items:center;gap:6px;padding:6px 0}
+                .h3d-rail-line b{margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+                .h3d-shot-list{flex:1;min-height:110px;overflow:auto;overscroll-behavior:contain}
+                .h3d-shot-row{display:flex;gap:4px;align-items:center;border-left:3px solid transparent;padding:4px;border-radius:4px}
+                .h3d-shot-row.current{background:#292644;border-color:#a38cff}
+                .h3d-shot-row input{width:1em;height:1em;accent-color:#a38cff;cursor:pointer}
+                .h3d-shot-row button{flex:1;display:grid;min-width:0;background:transparent;border:0;text-align:left;gap:3px}
+                .h3d-shot-row:hover{background:#253044}
+                .h3d-project-rail footer{border-top:1px solid #344053;padding-top:10px}
+                .h3d .h3d-primary,.h3d-inspector-column nav button.active{background:#5946a1;border-color:#9276ec;color:white}
+                .h3d-project-rail button:disabled{opacity:.5;cursor:default}
+                .h3d-inspector-column>aside{flex:1;min-height:0}
+                .h3d-landscape .h3d-rail-line,.h3d-landscape .h3d-inspector-column nav{flex-shrink:0}
                 .h3d-landscape .h3d-work-main{min-height:0;grid-template-rows:minmax(180px,38%) minmax(0,1fr);overflow:hidden}
                 .h3d-landscape .h3d-camera-sound-zone,.h3d-landscape .h3d-material-zone,.h3d-landscape .h3d-timeline-zone,.h3d-landscape .h3d-prompt-zone{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
                 .h3d-landscape .h3d-camera-sound-zone>.h3d-shot-pane{height:auto}
@@ -2646,17 +3018,19 @@ class DirectorUI {
                 .h3d-landscape .h3d-block-title{font-size:.85em}.h3d-landscape .h3d-block-time{font-size:.7em}
                 .h3d-landscape .h3d-ruler span,.h3d-landscape .h3d-track-label,.h3d-landscape .h3d-ruler-label{font-size:.75em}
             </style>
-            <div class="h3d-toolbar" style="flex-wrap:wrap">
+            ${studio ? "" : `<div class="h3d-toolbar" style="flex-wrap:wrap">
                 <b>${esc(this.node.properties?.h3Project?.name || (this.isChinese() ? "未保存项目" : "Unsaved project"))}</b>
                 <button data-project-action="new">${this.isChinese() ? "新建／另存项目" : "Save as new project"}</button>
                 <button data-project-action="save" ${this.projectBusy ? "disabled" : ""}>${this.isChinese() ? "保存版本" : "Save version"}</button>
                 <button data-project-action="open">${this.isChinese() ? "打开项目" : "Open project"}</button>
                 <button data-project-action="history">${this.isChinese() ? "版本／提示词记录" : "Versions / Prompt history"}</button>
                 <small>${this.isChinese() ? "手动保存 · 含素材、设定和镜头" : "Manual save · assets, settings and shots"}</small>
-            </div>
+            </div>`}
             <div class="h3d-toolbar">
                 <button data-tab="timeline" class="${this.tab === "timeline" ? "active" : ""}">Timeline</button>
-                <button data-run-segments ${this.segmentBusy ? "disabled" : ""}>${this.isChinese() ? "分段运行 · 15–18秒" : "Run segments · 15–18s"}</button>
+                <button data-action="global-library">${this.isChinese() ? "全局素材库" : "Global library"}</button>
+                ${studio || editMode ? "" : `<button data-run-segments ${this.segmentBusy ? "disabled" : ""}>${this.isChinese() ? "分段运行 · 15–18秒" : "Run segments · 15–18s"}</button>`}
+                <label class="h3d-font-control"><input type="checkbox" style="width:auto" data-target="settings" data-field="codecopsd" ${this.data.settings.codecopsd ? "checked" : ""}>CodecOPSD</label>
                 <button data-tab="references" class="${this.tab === "references" ? "active" : ""}">References (${enabled})</button>
                 <button data-tab="guide" class="${this.tab === "guide" ? "active" : ""}">R2V Guide</button>
                 <button data-action="language" class="h3d-language" title="中文 / English">中 / EN</button>
@@ -2667,10 +3041,15 @@ class DirectorUI {
                 <select data-preset><option value="">Apply workflow preset…</option>${workflowPresets}</select>
                 <span class="h3d-status ${warnings.length ? "warn" : ""}" title="${esc(warnings.join("\n"))}">${warnings.length ? `⚠ ${warnings.length}` : "Ready"}</span>
             </div>
+            ${this.codecControls()}
             ${this.tab === "timeline" ? editMode ? this.editView() : simpleMode ? this.simpleView() : this.timelineView() : this.tab === "references" ? this.referencesView() : this.guideView()}
         </div>`;
         this.localize();
         this.bind();
+        for (const [selector, top] of scroll) {
+            const panel = this.host.querySelector?.(selector);
+            if (panel && top) panel.scrollTop = top;
+        }
         this.scheduleLayout();
     }
 }
@@ -2704,6 +3083,10 @@ app.registerExtension({
                 for (const name of ["director_data", "base_prompt"]) hideWidget(widget(this, name));
                 if (!this._lhH3Director) return;
                 this._lhH3Director.data = initialData(this);
+                this._lhH3Director.batchShots = new Set();
+                this._lhH3Director.selection = null;
+                this._lhH3Director.activeShotId = this._lhH3Director.data.shots[0]?.id;
+                this._lhH3Director.activeRefId = this._lhH3Director.data.references[0]?.id;
                 this._lhH3Director.render();
             }, 0);
             return result;

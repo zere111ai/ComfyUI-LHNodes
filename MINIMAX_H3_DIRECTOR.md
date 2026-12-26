@@ -1,6 +1,6 @@
 # MiniMax H3 Director Timeline v3
 
-`MiniMax H3 Director Timeline v3` combines a real Ref2VA media timeline with the v2 shot/directing compiler. It delegates conditioning to ComfyUI's built-in `MiniMaxH3ReferenceToVideo` implementation instead of duplicating model logic.
+`MiniMax H3 Director Timeline v3` combines a real Ref2VA media timeline with the v2 shot/directing compiler. By default, it delegates conditioning to ComfyUI's built-in `MiniMaxH3ReferenceToVideo` implementation instead of duplicating model logic.
 
 ## Connect it
 
@@ -42,21 +42,33 @@ Narration remains a separate structured panel because it needs off-screen voice 
 
 A shot without inline `<d>` dialogue, structured narration, or legacy structured dialogue explicitly forbids newly generated dialogue, narration, muttering, babble, singing, and other human vocalization. Vocal material already contained in a directly reused soundtrack remains allowed. Existing workflows containing the former structured Dialogue panel continue to compile without losing their settings, but new editing is centered on the unified prompt field.
 
-In the Shot inspector, typing `@` in a text field opens the current named Picture/Video/Audio reference list; use the mouse or arrow keys plus Enter to insert an alias. Shot type, lens, depth of field, camera movement, camera angle, composition, lighting, motion pace, and transition provide H3-oriented presets while keeping an editable custom value beside every preset.
+In the Shot inspector, typing `@` in a text field opens the current reference list and matching global library entries; use the mouse or arrow keys plus Enter to insert an alias. Shot type, lens, depth of field, camera movement, camera angle, composition, lighting, motion pace, and transition provide H3-oriented presets while keeping an editable custom value beside every preset.
 
 The lens presets include **Auto / no fixed focal length** for variable-lens moves such as Dolly Zoom, plus fisheye, 200mm, and 400mm options. **Custom lens** clears and focuses the editable field for any special optical description.
 
 Visual references have separate **Subject / target**, **Subject description / visible content**, and **Reference instruction** fields. The Subject value groups assets into one reusable `<Subject N>`; the description states what is visibly reusable, while the instruction controls preservation or transfer. Giving an image and a video the same Subject combines their appearance and motion contributions into one `subject_definitions` entry.
 
-The Director Timeline workspace uses a landscape 16:9 layout with 2:4:4 columns: Shot/camera/sound controls on the left, timeline and prompts in the center, and a compact asset grid above the selected reference details on the right. Asset search, purpose filters, 24-item pages, and a 120–360 px thumbnail slider keep larger libraries manageable. Advanced reference controls start collapsed. Left-side settings can be saved to and loaded from browser-local reusable templates without replacing prompt text. **Preview compiled prompt** calls the same backend compiler used by `compiled_prompt` and displays the exact six-section prompt, frame count, and validation status before queueing.
+The landscape workspace has a project and shot rail, a central timeline and prompt editor, and a side inspector for settings and assets. Asset search, purpose filters, 24-item pages, and a 120–360 px thumbnail slider keep larger libraries manageable. Advanced reference controls start collapsed. Left-side settings can be saved to and loaded from browser-local reusable templates without replacing prompt text. **Preview compiled prompt** calls the same backend compiler used by `compiled_prompt` and displays the exact six-section prompt, frame count, and validation status before queueing.
 
 The toolbar includes a persistent 10–36 px interface font-size selector; new plans default to 24 px. Narration and Director settings start collapsed to keep the prompt area compact; expanding either section is remembered while the node remains open. Each Shot also has optional **LoRA trigger words**, compiled as non-spoken cues in structured and external-override modes. This field does not load a LoRA. Lighting offers 38 presets in six groups alongside automatic and custom values; older saved lighting values remain editable.
 
+## Global asset library
+
+1. Select an uploaded reference and click **Save to library**. Set a unique alias, subject and description. Add a group, tags or a favorite star for browsing.
+2. In another H3 Director workflow on the same ComfyUI installation, open **Global library**. Filter by media type or purpose, select cards and choose **Add to project**. Alternatively, type `@` in a Shot prompt and select a library entry to import and insert it in one step.
+3. Review `reference_report` before rendering. Browsing does not add references. In reference generation, importing a card without mentioning it in an active prompt does not condition the model.
+
+Each project owns its copy of the settings. Reusing an already imported item keeps local edits. If another asset has the same name, confirm the proposed alias or cancel. Source crops are retained; shot timing, timeline pins and links to other references (such as a voice-to-speaker binding) must be set in the destination project.
+
+Back up both `user/default/lh_h3_library/assets.json` and `input/lh_h3_library/`. The catalog is shared on the installation, not private per browser. Removing a card does not delete its media because saved workflows can still use it.
+
 ## Local projects and segmented runs
 
-**Save as new project**, **Save version**, **Open project**, and **Versions / Prompt history** store Director assets, settings, shots, base prompts, and compiled-prompt records locally. Project records live under `user/default/lh_h3_projects`; media is copied to `input/lh_h3_projects` using content-hash filenames. Saving includes unused library assets. Missing files are reported without discarding the draft; conflicting saves require a reload or a new project. This is a Director snapshot, not a full workflow or model archive.
+In Director mode, **Queue separately** submits one independent job for each checked shot. **Segment all** groups shots instead. Both show a confirmation before submitting.
 
-**Run segments · 15–18s** previews a partition at complete Shot boundaries and asks for confirmation before queueing independent jobs. It targets 15 seconds but can extend a segment to 18 seconds to finish a Shot. Shots longer than 18 seconds must be split first. Structured Shot/narration times are rebased and references are filtered per segment; handwritten timestamps inside prose or external overrides are not rewritten. Only the Director's dependent graph and its required inputs are submitted, with per-segment output suffixes. The editor timeline is unchanged, clips are not merged, and cross-segment continuity is not guaranteed. The ordinary ComfyUI Run button remains a single execution; segmentation is not available for video-edit mode.
+**Save as new project**, **Save version**, **Open project**, and **Versions / Prompt history** store Director assets, settings, shots, base prompts, and compiled-prompt records locally. Project records live under `user/default/lh_h3_projects`; media is copied to `input/lh_h3_projects` using content-hash filenames. Saving includes unused assets in the current project, not the entire global library. Missing files are reported without discarding the draft; conflicting saves require a reload or a new project. This is a Director snapshot, not a full workflow or model archive.
+
+**Segment all · 15–18s** previews a partition at complete Shot boundaries and asks for confirmation before queueing independent jobs. It targets 15 seconds but can extend a segment to 18 seconds to finish a Shot. Shots longer than 18 seconds must be split first. Structured Shot/narration times are rebased and references are filtered per segment; handwritten timestamps inside prose or external overrides are not rewritten. Only the Director's dependent graph and its required inputs are submitted, with per-segment output suffixes. The editor timeline is unchanged, clips are not merged, and cross-segment continuity is not guaranteed. The ordinary ComfyUI Run button remains a single execution; segmentation is not available for video-edit mode.
 
 Among used images, storyboard/first-frame/keyframe/last-frame references are ordered first, scene/composition images second, and other images afterward. Prompt labels and native reference socket order follow the same ordering.
 
@@ -67,6 +79,10 @@ The left Shot controls are grouped into Camera, Sound, and Transition modules. E
 Each Shot can switch **Shot prompt source** from Director fields to **External prompt override**. Override mode replaces that Shot's automatically generated detailed-description body, including its automatic narration, speech restrictions, and sound cues. Named `@aliases` are still converted to native H3 reference/subject tags, while global sections, transition boundary, current Shot number, and reference definitions remain compiler-owned. A leading pasted `[Shot]` or `[Shot N]` label is removed and rebuilt from the current timeline. An empty enabled override falls back to Director fields and reports a warning.
 
 Shot 1 owns the master format, scene, visual style, identity, camera, ambience, music, continuity, visible-text, and avoid rules. Later Shots display those values read-only in **Inherit Shot 1** mode; switching a Shot to **Custom override** stores only its local changes. Director settings have their own browser-local save/load/delete templates. Loading a Director template into Shot 1 updates every inheriting Shot, while loading one into a later Shot automatically makes that Shot custom.
+
+**Japanese Anime · Hand-drawn 2D** is a Director settings template, not a workflow preset. Load it on the master shot to guide linework, cel shading and pose timing without changing dialogue language.
+
+**CodecOPSD** is optional. Leave it off for native H3 conditioning. Enabling it requires the separate `CodecOPSDRef2VAEncode` node.
 
 ## Included starting points
 

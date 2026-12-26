@@ -249,11 +249,22 @@ def _parse_data(raw: Any, duration: float) -> tuple[dict[str, Any], list[str]]:
 
 def _normalize_settings(data: dict[str, Any]) -> dict[str, Any]:
     settings = data.get("settings", {})
-    return {
+    normalized = {
         "uiMode": _choice(settings.get("uiMode"), {"director", "simple", "edit"}, "director"),
         "promptMode": "compact" if settings.get("promptMode") == "compact" else "director",
         "snap": max(1 / FPS, min(1.0, _float(settings.get("snap"), 0.1))),
     }
+    if settings.get("codecopsd") is True:
+        normalized.update(
+            codecopsd=True,
+            codec_pruning=_choice(settings.get("codec_pruning"), {"default", "priority", "threshold", "off"}, "default"),
+            drop_rate=int(_float(settings.get("drop_rate"), 66)),
+            vlm_drop=settings.get("vlm_drop", True),
+            picture_size=settings.get("picture_size", "Adjusted (CodecOPSD)"),
+            video_size=settings.get("video_size", "Adjusted (CodecOPSD)"),
+            vlm_precision=_choice(settings.get("vlm_precision"), {"bf16", "fp32"}, "bf16"),
+        )
+    return normalized
 
 
 def _normalize_global(data: dict[str, Any]) -> dict[str, str]:
@@ -1430,11 +1441,18 @@ def compile_director(base_prompt: str, duration: float, director_data: Any) -> t
     )
 
 
-def plan_director_segments(base_prompt, duration, director_data):
+def plan_director_segments(base_prompt, duration, director_data, shot_ids=None):
     full = json.loads(compile_director(base_prompt, duration, director_data)[1])
     if full["settings"]["uiMode"] == "edit":
         raise ValueError("Automatic segmentation is for shot timelines, not source-video editing.")
     shots = sorted(full["shots"], key=lambda shot: shot["start"])
+    if shot_ids is not None:
+        if not isinstance(shot_ids, list) or not shot_ids or not all(isinstance(key, str) for key in shot_ids):
+            raise ValueError("Select at least one shot.")
+        selected = set(shot_ids)
+        shots = [shot for shot in shots if shot["id"] in selected]
+        if len(shots) != len(selected) or {shot["id"] for shot in shots} != selected:
+            raise ValueError("Shot selection changed. Select the shots again.")
     if not shots:
         raise ValueError("Add shots before segmenting.")
     groups = []
@@ -1444,7 +1462,7 @@ def plan_director_segments(base_prompt, duration, director_data):
             raise ValueError(f"Shot '{shot['title']}' exceeds 18 seconds. Split it into shots before running.")
         if group and shot["start"] < group[-1]["end"] - 0.001:
             raise ValueError("Shots overlap. Separate their time ranges before segmenting.")
-        if group and (group[-1]["end"] - group[0]["start"] >= 15 or shot["end"] - group[0]["start"] > 18):
+        if group and (shot_ids is not None or group[-1]["end"] - group[0]["start"] >= 15 or shot["end"] - group[0]["start"] > 18):
             groups.append(group)
             group = []
         group.append(shot)
@@ -1473,8 +1491,9 @@ def plan_director_segments(base_prompt, duration, director_data):
 async def lh_minimax_h3_director_segments(request):
     payload = await request.json()
     try:
-        segments = plan_director_segments(payload.get("base_prompt", ""), payload.get("duration", 5), payload.get("director_data", {}))
-        return web.json_response({"segments": segments})
+        segments = plan_director_segments(payload.get("base_prompt", ""), payload.get("duration", 5),
+                                          payload.get("director_data", {}), payload.get("shot_ids"))
+        return web.json_response({"segments": segments, "individual_shots": payload.get("shot_ids") is not None})
     except ValueError as error:
         return web.json_response({"error": str(error)}, status=400)
 
@@ -1521,6 +1540,26 @@ def _read_project(project_id, revision=None):
     return result
 
 
+def _store_media(source_path, media_dir):
+    with source_path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    suffix = source_path.suffix.lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
+        raise ValueError("Unsupported media filename extension.")
+    media_dir.mkdir(parents=True, exist_ok=True)
+    destination = media_dir / (digest + suffix)
+    if not destination.exists():
+        with tempfile.NamedTemporaryFile(dir=media_dir, suffix=".tmp", delete=False) as stream:
+            temporary_media = stream.name
+        try:
+            shutil.copyfile(source_path, temporary_media)
+            os.replace(temporary_media, destination)
+        finally:
+            if os.path.exists(temporary_media):
+                os.unlink(temporary_media)
+    return destination
+
+
 def _save_project(payload):
     project_id = payload.get("id") or uuid.uuid4().hex
     name = str(payload.get("name", "")).strip()
@@ -1555,23 +1594,7 @@ def _save_project(payload):
                         raise error
                     missing.append(source)
                     continue
-                with source_path.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                suffix = source_path.suffix.lower()
-                if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
-                    raise ValueError("Unsupported media filename extension.")
-                media_dir.mkdir(parents=True, exist_ok=True)
-                destination = media_dir / (digest + suffix)
-                if not destination.exists():
-                    with tempfile.NamedTemporaryFile(dir=media_dir, suffix=".tmp", delete=False) as stream:
-                        temporary_media = stream.name
-                    try:
-                        shutil.copyfile(source_path, temporary_media)
-                        os.replace(temporary_media, destination)
-                    finally:
-                        if os.path.exists(temporary_media):
-                            os.unlink(temporary_media)
-                ref[field] = destination.relative_to(media_root).as_posix()
+                ref[field] = _store_media(source_path, media_dir).relative_to(media_root).as_posix()
         compiled = compile_director(payload.get("base_prompt", ""), payload.get("duration", 5), plan)
         record = {"id": project_id, "name": name, "revision": revision,
                   "saved_at": datetime.now(timezone.utc).isoformat(), "director_data": plan,
@@ -1587,8 +1610,90 @@ def _save_project(payload):
         return record
 
 
+_library_exts = {
+    "image": "avif bmp gif jpeg jpg png tif tiff webp".split(),
+    "video": "avi m4v mkv mov mp4 mpeg mpg webm".split(),
+    "audio": "aac aif aiff flac m4a mp3 ogg opus wav weba".split(),
+}
+
+
+def _library_thumbnail(path, kind):
+    if kind == "audio":
+        return ""
+    thumb = path.with_suffix(".thumb.jpg")
+    if not thumb.exists():
+        try:
+            if kind == "video":
+                import av
+                with av.open(str(path), options={"protocol_whitelist": "file"}) as video:
+                    image = next(video.decode(video=0)).to_image()
+            else:
+                image = Image.open(path)
+            with image:
+                image.thumbnail((352, 352))
+                image.convert("RGB").save(thumb, quality=85)
+        except (OSError, ValueError, ImportError, StopIteration, IndexError):
+            return ""
+    return thumb.name
+
+
+def _library_request(payload):
+    root = Path(folder_paths.get_user_directory()).resolve() / "default" / "lh_h3_library"
+    index = root / "assets.json"
+    action = payload["action"]
+    with _project_lock:
+        entries = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
+        if action == "library_list":
+            return list(entries.values())
+        key = payload.get("id")
+        if key and (key not in entries or entries[key]["revision"] != payload.get("revision")):
+            raise ValueError("素材已变更，请重新打开素材库 / Reopen the library to refresh.")
+        if action == "library_delete" and key:
+            # Workflows can still point at the immutable media after removing a catalog entry.
+            del entries[key]
+        elif action == "library_save":
+            ref = dict(payload["ref"])
+            name = str(ref["name"]).strip().lstrip("@")
+            if not re.fullmatch(r"[\w.-]+", name):
+                raise ValueError("别名仅支持文字、数字、_ . - / Invalid alias")
+            if any(k != key and row["ref"]["name"].casefold() == name.casefold() for k, row in entries.items()):
+                raise ValueError(f"@{name} 已入库，请更换别名或编辑原条目 / Alias already exists.")
+            ref["name"] = name
+            for field in ("id", "libraryId", "start", "end", "timelinePinned", "timelineShotId", "pairedVideoId", "speakerRefId"):
+                ref.pop(field, None)
+            media_root = Path(folder_paths.get_input_directory()).resolve()
+            directory = (media_root / "lh_h3_library").resolve()
+            if not directory.is_relative_to(media_root):
+                raise ValueError("Invalid library media directory.")
+            for field, kind in (("sourcePath", ref["type"]), ("attachedAudioPath", "audio")):
+                if field == "attachedAudioPath" and not ref.get(field):
+                    continue
+                source = Path(_resolve_input_path(ref[field]))
+                if source.suffix.lower()[1:] not in _library_exts.get(kind, ()):
+                    raise ValueError("Unsupported library media type.")
+                dest = _store_media(source, directory)
+                ref[field] = dest.relative_to(media_root).as_posix()
+                if field == "sourcePath":
+                    thumb = _library_thumbnail(dest, kind)
+            key = key or uuid.uuid4().hex
+            entries[key] = {"id": key, "revision": uuid.uuid4().hex, "ref": ref,
+                            "thumbnail": f"lh_h3_library/{thumb}" if thumb else "",
+                            "group": str(payload.get("group", "")).strip(),
+                            "tags": str(payload.get("tags", "")).strip(),
+                            "favorite": bool(payload.get("favorite"))}
+        else:
+            raise ValueError("Unknown library action.")
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as stream:
+            json.dump(entries, stream, ensure_ascii=False)
+        os.replace(stream.name, index)
+        return list(entries.values())
+
+
 def _project_request(payload):
     action = payload.get("action")
+    if action in ("library_list", "library_save", "library_delete"):
+        return _library_request(payload)
     if action == "save":
         return _save_project(payload)
     if action == "load":
@@ -1828,6 +1933,19 @@ class LHMiniMaxH3DirectorTimeline:
         if not all(supplied):
             raise ValueError("Connect clip, vae, and audio_vae together to enable direct H3 conditioning.")
         timeline = json.loads(compiled[1])
+        settings = timeline["settings"]
+        if settings.get("codecopsd"):
+            import nodes
+
+            encoder = nodes.NODE_CLASS_MAPPINGS.get("CodecOPSDRef2VAEncode")
+            if encoder is None:
+                raise RuntimeError("Enable ComfyUI-CodecOPSD and restart ComfyUI, or turn off CodecOPSD in Director.")
+            options = {key: settings[key] for key in ("codec_pruning", "drop_rate", "vlm_drop", "picture_size", "video_size", "vlm_precision")}
+        else:
+            from comfy_extras.nodes_minimax_h3 import MiniMaxH3ReferenceToVideo
+
+            encoder = MiniMaxH3ReferenceToVideo
+            options = {"ref_image_size": ref_image_size}
         refs = timeline["references"]
         ref_images, ref_videos, ref_video_audios, ref_audios = _load_director_media(refs)
         if "edit" in timeline:
@@ -1840,15 +1958,13 @@ class LHMiniMaxH3DirectorTimeline:
             if padding:
                 frames = torch.cat((frames, frames[-1:].expand(padding, -1, -1, -1)))
             ref_videos[connection] = frames
-        from comfy_extras.nodes_minimax_h3 import MiniMaxH3ReferenceToVideo
-
-        native = MiniMaxH3ReferenceToVideo.execute(
+        encoded = encoder.execute(
             clip=clip, vae=vae, audio_vae=audio_vae, prompt=compiled[0],
-            width=width, height=height, length=compiled[4], ref_image_size=ref_image_size,
+            width=width, height=height, length=compiled[4], **options,
             ref_images=ref_images, ref_videos=ref_videos,
             ref_video_audios=ref_video_audios, ref_audios=ref_audios,
         )
-        positive, latent = native.result
+        positive, latent = encoded.result
         return (*compiled, positive, latent)
 
 

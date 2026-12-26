@@ -41,6 +41,40 @@ def shot(index, start, end, action, **values):
 
 
 class DirectorCompilerTests(unittest.TestCase):
+    def test_library_snapshot_and_deduplication(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(director.folder_paths, "get_input_directory", return_value=tmp), \
+                patch.object(director.folder_paths, "get_user_directory", return_value=tmp):
+            root = pathlib.Path(tmp)
+            director.Image.new("RGB", (520, 320), "blue").save(root / "Alice.png")
+            request = director._project_request
+            ref = image_ref(1, "Alice", description="Blue hair", timelinePinned=True)
+            save = {"action": "library_save", "ref": ref, "tags": "blue", "group": "cast", "favorite": True}
+            first, = request(save)
+            self.assertNotIn("timelinePinned", first["ref"])
+            self.assertTrue((root / first["thumbnail"]).is_file())
+            with self.assertRaises(ValueError):
+                request(save)
+            rows = request(dict(save, ref=dict(ref, name="Other")))
+            self.assertEqual(rows[1]["ref"]["sourcePath"], first["ref"]["sourcePath"])
+            (root / "Alice.png").unlink()
+            snapshot = request({"action": "library_list"})[0]
+            plan = {"references": [dict(row["ref"], id=row["id"], start=0, end=5) for row in rows],
+                    "shots": [shot(1, 0, 5, "@Alice turns to the left.")]}
+            prompt, timeline, report, *_ = director.compile_director("", 5, plan)
+            self.assertIn("Blue hair", prompt)
+            self.assertEqual([r["name"] for r in json.loads(timeline)["references"]], ["Alice"])
+            self.assertIn("@Other", report)
+            request({**first, "action": "library_save", "ref": dict(first["ref"], description="New")})
+            self.assertEqual(snapshot["ref"]["description"], "Blue hair")
+            with self.assertRaises(ValueError):
+                request({**first, "action": "library_delete"})
+            latest = request({"action": "library_list"})[0]
+            self.assertEqual(len(request({**latest, "action": "library_delete"})), 1)
+            self.assertTrue((root / snapshot["ref"]["sourcePath"]).exists())
+            with self.assertRaises(ValueError):
+                request(dict(save, ref=dict(ref, sourcePath="../escape.png")))
+
     def test_lora_triggers_compile_for_structured_and_override_prompts(self):
         for override in (False, True):
             data = {"shots": [shot(1, 0, 5, "A landscape.", loraTriggers="my_trigger, cinematic_detail",
@@ -65,6 +99,19 @@ class DirectorCompilerTests(unittest.TestCase):
         self.assertEqual([ref["name"] for ref in compiled["references"]], ["Bob"])
         self.assertIn("[Shot 1]", parts[1]["compiled_prompt"])
         self.assertNotIn("[Shot 3]", parts[1]["compiled_prompt"])
+
+    def test_selected_shots_queue_individually_in_timeline_order(self):
+        data = {"references": [image_ref(1, "Alice"), image_ref(2, "Bob")], "shots": [
+            shot(1, 0, 3, "@Alice walks."), shot(2, 3, 6, "@Bob sits."),
+            shot(3, 6, 10, "@Alice waves.", narration="Hello", narrationStart=7, narrationEnd=9)]}
+        parts = director.plan_director_segments("", 10, data, ["shot_3", "shot_1"])
+        self.assertEqual([part["duration"] for part in parts], [3, 4])
+        self.assertEqual(parts[1]["director_data"]["shots"][0]["narrationStart"], 1)
+        for part in parts:
+            self.assertNotIn("Bob", part["compiled_prompt"])
+        for ids in ([], ["missing"]):
+            with self.assertRaises(ValueError):
+                director.plan_director_segments("", 10, data, ids)
 
     def test_segments_never_split_a_shot_or_exceed_safety_limit(self):
         def split(lengths):

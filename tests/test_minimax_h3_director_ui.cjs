@@ -31,6 +31,42 @@ function editor() {
     return ui;
 }
 
+test('library @ candidates import only the selected asset and preserve local edits', async () => {
+    const ui = editor();
+    const rows = ['Aki', 'Park'].map((name,i) => ({id:name, ref:{name,type:'image',purpose:i?'scene':'identity',
+        sourcePath:'lh_h3_library/' + name + '.png', description:'ink', audioRoles:[]}}));
+    ui.projectRequest = async () => rows;
+    await ui.refreshLibrary();
+    const before = ui.data.references.length;
+    const candidate = ui.aliasCandidates().find(item => item.alias === '@Aki');
+    assert.equal(ui.data.references.length,before);
+    const [ref] = ui.importAssets([candidate.row]);
+    assert.equal(ui.data.references.length,before + 1);
+    assert.equal(ref.end,5);
+    assert.equal(ref.timelinePinned,false);
+    ref.description = 'local';
+    ref.audioRoles.push('test');
+    assert.equal(rows[0].ref.audioRoles.length,0);
+    assert.equal(ui.importAssets(rows)[0].description,'local');
+    assert.equal(ui.data.references.length,before + 2);
+    assert.equal(ui.aliasCandidates().filter(x => x.alias === '@Aki').length,1);
+    assert.equal(editor().importAssets(rows)[0].description,'ink');
+    ui.render();
+    assert.match(ui.host.innerHTML,/data-action="global-library"/);
+    assert.match(ui.host.innerHTML,/data-action="save-asset"/);
+});
+
+test('cancelled batch import does not change existing aliases', () => {
+    const ui = editor();
+    const before = ui.data.references.length;
+    const rows = ['Aki','aki'].map(name => ({id:name,ref:{name,type:'image',sourcePath:'a.png'}}));
+    context.window.confirm = () => false;
+    assert.equal(ui.importAssets(rows).length,0);
+    assert.equal(ui.data.references.length,before);
+    context.window.confirm = () => true;
+    assert.equal(ui.importAssets(rows)[1].name,'aki_2');
+});
+
 test('project save captures full library and settings without changing active media', async () => {
     const ui = editor();
     ui.node.properties = { h3Project: { id: 'a'.repeat(32), name: 'Test project', revision: '00000001' } };
@@ -47,6 +83,25 @@ test('project save captures full library and settings without changing active me
     assert.equal(request.revision, '00000001');
     assert.equal(ui.node.properties.h3Project.revision, '00000002');
     assert.equal(ui.data.references[0].sourcePath, 'source.mp4');
+});
+
+test('blank project starts clean without copying the previous project library', async () => {
+    const ui = editor();
+    ui.node.properties = { h3Project: { id: 'old', revision: '00000001' } };
+    context.window.prompt = () => 'New';
+    context.window.confirm = () => true;
+    ui.projectRequest = async payload => {
+        assert.equal(payload.id, undefined);
+        assert.equal(payload.director_data.references.length, 0);
+        assert.equal(payload.base_prompt, '');
+        return { id: 'fresh', name: 'New', revision: '00000001', missing_media: [] };
+    };
+    await ui.saveProject(true, true);
+    assert.equal(ui.node.properties.h3Project.id, 'fresh');
+    assert.equal(ui.data.shots.length, 1);
+    assert.equal(ui.activeShot().start, 0);
+    assert.equal(ui.data.references.length, 0);
+    assert.equal(ui.basePromptWidget.value, '');
 });
 
 test('asset library paginates and filters without deleting hidden assets', () => {
@@ -96,8 +151,26 @@ test('font size retains large readability choices after save and reload', () => 
     const restored = normalizeData(JSON.parse(JSON.stringify(ui.data)), 5);
     assert.equal(restored.settings.uiFontSize, 32);
     ui.render();
-    assert.match(ui.host.innerHTML, /minmax\(0,2fr\) minmax\(0,4fr\) minmax\(0,4fr\)/);
+    assert.match(ui.host.innerHTML, /minmax\(260px,18fr\) minmax\(0,49fr\) minmax\(0,33fr\)/);
     assert.match(ui.host.innerHTML, /value="36"/);
+});
+
+test('project rail keeps selection across inspector switches and supports long timelines', () => {
+    const ui = editor();
+    ui.data.settings.uiMode = 'director';
+    ui.data.shots[0].end = 60;
+    ui.batchShots = new Set([ui.data.shots[0].id]);
+    ui.addShot();
+    assert.equal(ui.duration(), 65);
+    assert.match(ui.host.innerHTML, /data-run-picked >逐镜排队 · 1/);
+    assert.match(ui.host.innerHTML, /data-project-action="blank"/);
+    ui.inspector = 'settings';
+    const markup = ui.timelineView();
+    assert.match(markup, /h3d-shot-settings/);
+    assert.doesNotMatch(markup, /data-source-card/);
+    ui.select('ref', ui.data.references[0].id);
+    assert.equal(ui.inspector, 'assets');
+    assert.equal(ui.batchShots.size, 1);
 });
 
 test('lighting menu covers 38 techniques in six groups and preserves legacy custom values', () => {
@@ -182,7 +255,7 @@ test('segment runner queues independent graphs without changing editor timeline'
         '157': { inputs: { director_data: 'FULL', duration_seconds: 30 } },
         '200': { inputs: { video: ['157', 6], filename_prefix: 'Test' } },
         '999': { inputs: { filename_prefix: 'Unrelated' } },
-    }, workflow: { nodes: [{ id: 157, widgets_values: [30, '', 'FULL'] }] } });
+    }, workflow: { nodes: [{ id: 157, properties: { h3Project: { id: 'original' } }, widgets_values: [30, '', 'FULL'] }] } });
     context.api.fetchApi = async (path, request) => {
         const body = JSON.parse(request.body);
         if (path.endsWith('/segments')) return { ok: true, json: async () => ({ segments: [1, 2].map((index) => ({
@@ -198,6 +271,9 @@ test('segment runner queues independent graphs without changing editor timeline'
     assert.match(submissions[0].prompt['200'].inputs.filename_prefix, /_seg001$/);
     assert.match(submissions[1].prompt['200'].inputs.filename_prefix, /_seg002$/);
     assert.equal(submissions[1].extra_data.extra_pnginfo.workflow.nodes[0].widgets_values[0], 15);
+    assert.equal(submissions[1].extra_data.extra_pnginfo.workflow.nodes[0].properties.h3Project, undefined);
+    await ui.runSegments(['shot_1']);
+    assert.equal(submissions.length, 2, 'old backend must not queue the whole timeline instead of selected shots');
     assert.equal(JSON.stringify(ui.data), original);
 });
 
