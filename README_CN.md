@@ -2,6 +2,10 @@
 
 [English](README.md) · [示例工作流](example_workflows/) · [H3 导演台指南](MINIMAX_H3_DIRECTOR.md) · [更新日志](CHANGELOG_CN.md)
 
+**[MAGI-2 三档工作流与安装](MAGI2/README.md)** · [工作流 JSON](example_workflows/LH-MAGI2-v1.0.json) · 极速、均衡、质量三档均采用 Euler，支持 LiteCa 类跨步预测。Hourglass 仍为实验功能，默认关闭。
+
+> MAGI-2 非官方修改版仅供非商业用途。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved. 使用及分发须遵守 [MAGI 完整协议](MAGI2/LICENSE) 和 [NOTICE](MAGI2/NOTICE)，包括附录 1、商业使用须事先书面授权、第四节分发条件及第五节第 2 款模型训练限制。
+
 在 ComfyUI 里管理角色、编排分镜、分段生成视频。LHNodes 从早期的 ComfyUI-WanAni-SQR 扩展而来，包含 **MiniMax H3 导演台、WAN 动画与长视频队列、GNM 面部动作引导**，以及图像和视频编辑工具。
 
 **本次更新 · [全局素材库与逐镜排队](CHANGELOG_CN.md)**：把角色图、@别名和外观描述一起保存。在另一个工作流的镜头提示词里输入 `@` 就能选用同一角色。只想重做几个镜头时，勾选它们单独排队即可。

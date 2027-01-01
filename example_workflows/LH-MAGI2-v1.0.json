@@ -1,0 +1,664 @@
+{
+  "id": "49fd2dce-f734-4e71-9e09-47ffbbce3807",
+  "revision": 0,
+  "last_node_id": 25,
+  "last_link_id": 11,
+  "nodes": [
+    {
+      "id": 21,
+      "type": "WFMAGI2ReferenceInputs",
+      "pos": [
+        24,
+        112
+      ],
+      "size": [
+        384,
+        433
+      ],
+      "flags": {},
+      "mode": 0,
+      "title": "WF-MAGI2   /   素材输入",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "materials",
+          "type": "WFMAGI2_MATERIALS",
+          "slot_index": 0,
+          "links": [
+            4,
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "WFMAGI2ReferenceInputs"
+      },
+      "color": "#25495b",
+      "bgcolor": "#192c39",
+      "widgets_values": [
+        "{}"
+      ],
+      "order": 0
+    },
+    {
+      "id": 2,
+      "type": "WFMAGI2ModelLoader",
+      "pos": [
+        456,
+        112
+      ],
+      "size": [
+        328,
+        107
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        }
+      ],
+      "title": "模型加载",
+      "properties": {
+        "Node name for S&R": "WFMAGI2ModelLoader"
+      },
+      "widgets_values": [
+        "auto",
+        false
+      ],
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 19,
+      "type": "WFMAGI2SageAttention",
+      "pos": [
+        812,
+        112
+      ],
+      "size": [
+        216,
+        112
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "title": "SAGE",
+      "inputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            2
+          ]
+        }
+      ],
+      "widgets_values": [
+        true
+      ],
+      "properties": {
+        "Node name for S&R": "WFMAGI2SageAttention"
+      },
+      "color": "#25514f",
+      "bgcolor": "#1c3035"
+    },
+    {
+      "id": 20,
+      "type": "WFMAGI2SOLAttention",
+      "pos": [
+        1056,
+        112
+      ],
+      "size": [
+        216,
+        112
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "title": "SOL",
+      "inputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        }
+      ],
+      "widgets_values": [
+        true
+      ],
+      "properties": {
+        "Node name for S&R": "WFMAGI2SOLAttention"
+      },
+      "color": "#4b426a",
+      "bgcolor": "#29273d"
+    },
+    {
+      "id": 3,
+      "type": "WFMAGI2TextEncode",
+      "pos": [
+        456,
+        319
+      ],
+      "size": [
+        646,
+        283
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "materials",
+          "type": "WFMAGI2_MATERIALS",
+          "link": 4,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "slot_index": 0,
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "提示词",
+      "properties": {
+        "Node name for S&R": "WFMAGI2TextEncode"
+      },
+      "widgets_values": [
+        "auto",
+        "夜晚的灯会，暖色灯笼在背景里轻轻摇晃。单一连续镜头，胸像近景。穿红色和服的成年女子手捧白色小羊摆件，微笑着望向镜头。她先把小羊贴在脸颊，再慢慢递向镜头，焦点始终保持在眼睛上。她用自然温柔的普通话说：“感谢一路支持，祝你羊年好事不打烊！” 远处有轻微人声和风铃声，无配乐、无字幕。"
+      ],
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 22,
+      "type": "WFMAGI2EncodeReferences",
+      "pos": [
+        456,
+        703
+      ],
+      "size": [
+        420,
+        122
+      ],
+      "flags": {},
+      "mode": 0,
+      "title": "素材编码",
+      "inputs": [
+        {
+          "name": "materials",
+          "type": "WFMAGI2_MATERIALS",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ref_latents",
+          "type": "WFMAGI2_REF_LATENTS",
+          "slot_index": 0,
+          "links": [
+            8
+          ]
+        },
+        {
+          "name": "first_frame",
+          "type": "WFMAGI2_FRAME",
+          "slot_index": 1,
+          "links": [
+            7
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "WFMAGI2EncodeReferences"
+      },
+      "color": "#25495b",
+      "bgcolor": "#192c39",
+      "widgets_values": [
+        "Wan2.2_VAE.pth",
+        "ear_vae.pyt"
+      ],
+      "order": 5
+    },
+    {
+      "id": 4,
+      "type": "WFMAGI2Sampler",
+      "pos": [
+        1530,
+        108
+      ],
+      "size": [
+        390,
+        774
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 3
+        },
+        {
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "link": 11
+        },
+        {
+          "name": "first_frame",
+          "type": "WFMAGI2_FRAME",
+          "link": 7,
+          "shape": 7
+        },
+        {
+          "name": "ref_latents",
+          "type": "WFMAGI2_REF_LATENTS",
+          "link": 8,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "samples",
+          "type": "WFMAGI2_SAMPLES",
+          "slot_index": 0,
+          "links": [
+            9
+          ]
+        }
+      ],
+      "title": "MAGI-2  /  生成预设在采样器下方",
+      "properties": {
+        "Node name for S&R": "WFMAGI2Sampler"
+      },
+      "widgets_values": [
+        544,
+        720,
+        10,
+        25,
+        8,
+        42,
+        "fixed",
+        false,
+        false,
+        false,
+        true,
+        false,
+        0,
+        false,
+        false,
+        "普通预测",
+        "Euler",
+        "均衡模式"
+      ],
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 5,
+      "type": "WFMAGI2Decode",
+      "pos": [
+        1970,
+        110
+      ],
+      "size": [
+        302,
+        174
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "WFMAGI2_SAMPLES",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": []
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "slot_index": 1,
+          "links": []
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": []
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 3,
+          "links": [
+            10
+          ]
+        }
+      ],
+      "title": "视听解码",
+      "properties": {
+        "Node name for S&R": "WFMAGI2Decode"
+      },
+      "widgets_values": [
+        "turbo_vae",
+        "ear_vae.pyt",
+        256
+      ],
+      "color": "#544337",
+      "bgcolor": "#302a29"
+    },
+    {
+      "id": 7,
+      "type": "SaveVideo",
+      "pos": [
+        2300,
+        110
+      ],
+      "size": [
+        330,
+        450
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": []
+        }
+      ],
+      "title": "保存原片",
+      "properties": {
+        "Node name for S&R": "SaveVideo",
+        "cnr_id": "comfy-core"
+      },
+      "widgets_values": [
+        "video/LH-MAGI2/MAGI2",
+        "mp4",
+        "h264",
+        "auto",
+        "auto"
+      ],
+      "color": "#544337",
+      "bgcolor": "#302a29"
+    },
+    {
+      "id": 23,
+      "type": "MAGI2MotionSlider",
+      "pos": [
+        1140,
+        370
+      ],
+      "size": [
+        340,
+        144
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MAGI2MotionSlider"
+      },
+      "widgets_values": [
+        0.0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 24,
+      "type": "Note",
+      "title": "生成预设  /  Euler · Hourglass 默认关闭",
+      "pos": [
+        1970,
+        625
+      ],
+      "size": [
+        660,
+        283
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "在左侧采样器的「生成预设」中切换。选「手动」可解锁独立设置。\n\n极速模式  ·  8 步，固定预测第 4、7 步，实际前向 6 次\n适合低至中动态人像、口播。快速转身或切镜时注意检查运动和口型。\n\n均衡模式  ·  8 步，普通预测，视频 < 0.30 且音频 < 0.45\n适合日常动作。最多预测 1 步，变化大时可能全算。\n\n质量模式  ·  10 步，保守预测，视频 < 0.24 且音频 < 0.35\n适合打斗、运镜和复杂动作，最多预测 2 步。需要基准时选手动并关闭预测。\n\n预测保留采样更新，只替代模型计算。Hourglass 收益有限，可能损失细节。"
+      ],
+      "color": "#354560",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 25,
+      "type": "Note",
+      "title": "素材与动态  /  可直接文生视频",
+      "pos": [
+        24,
+        622
+      ],
+      "size": [
+        384,
+        280
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "单图默认锁定首帧。想让模型自由构图，上传后点「改作参考」。四宫格会将左上用作首帧，其余三格用作参考。\n\n替换提示词和素材后，先用均衡模式看效果。速度、幅度、镜头运动默认均为 0。建议一次调整一项。\n\n固定种子可复现同组设置。更换预设不会改变分辨率、帧率、时长或种子。"
+      ],
+      "color": "#25495b",
+      "bgcolor": "#192c39"
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      19,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      2,
+      19,
+      0,
+      20,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      3,
+      20,
+      0,
+      4,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      4,
+      21,
+      0,
+      3,
+      0,
+      "WFMAGI2_MATERIALS"
+    ],
+    [
+      5,
+      21,
+      0,
+      22,
+      0,
+      "WFMAGI2_MATERIALS"
+    ],
+    [
+      6,
+      3,
+      0,
+      23,
+      0,
+      "WFMAGI2_TEXT"
+    ],
+    [
+      7,
+      22,
+      1,
+      4,
+      2,
+      "WFMAGI2_FRAME"
+    ],
+    [
+      8,
+      22,
+      0,
+      4,
+      3,
+      "WFMAGI2_REF_LATENTS"
+    ],
+    [
+      9,
+      4,
+      0,
+      5,
+      0,
+      "WFMAGI2_SAMPLES"
+    ],
+    [
+      10,
+      5,
+      3,
+      7,
+      0,
+      "VIDEO"
+    ],
+    [
+      11,
+      23,
+      0,
+      4,
+      1,
+      "WFMAGI2_TEXT"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "素材",
+      "bounding": [
+        0,
+        0,
+        432,
+        945
+      ],
+      "color": "#3b798d",
+      "font_size": 23,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "加速与生成",
+      "bounding": [
+        436,
+        0,
+        1509,
+        945
+      ],
+      "color": "#466691",
+      "font_size": 23,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "原生输出",
+      "bounding": [
+        1949,
+        0,
+        708,
+        945
+      ],
+      "color": "#987358",
+      "font_size": 23,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.58,
+      "offset": [
+        85,
+        120
+      ]
+    }
+  },
+  "version": 0.4
+}

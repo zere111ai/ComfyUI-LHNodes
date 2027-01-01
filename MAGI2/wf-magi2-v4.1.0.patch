@@ -1,0 +1,739 @@
+diff --git a/backend/clip_attention.py b/backend/clip_attention.py
+index 369fd1f43f3d10b91ca0806bc87ca9840a12f803..93f740aab5a44664e1e24ee901f23080870ab41d 100644
+--- a/backend/clip_attention.py
++++ b/backend/clip_attention.py
+@@ -37,7 +37,7 @@ def video_order(grid, first_frame, valid, device, spatial=False):
+     return torch.cat((video, torch.arange(offset), torch.arange(end, valid))).to(device), end - offset
+ 
+ 
+-def sol_group(op, q, k, v, sinks, order, video, tau):
++def sol_group(op, q, k, v, sinks, order, video, tau, pair_bias=None):
+     """Pack a small group of Q heads as separate batches, all using one shared KV head.
+ 
+     Share the learned denominator mass across 64 zero K/V rows to avoid
+@@ -52,6 +52,8 @@ def sol_group(op, q, k, v, sinks, order, video, tau):
+         out[:, rows:].zero_()
+         return out
+     bias = torch.zeros((heads, total), device=q.device, dtype=torch.float32)
++    if pair_bias is not None:
++        bias[:, :rows].copy_(pair_bias)
+     bias[:, rows:].copy_(sinks.float()[:, None] - math.log(_SINK_ROWS))
+     exact = [video // 64, (total + 63) // 64]
+     output = op(pack(q), pack(k), pack(v), tau=tau, sink_blocks=exact, sink_q=exact,
+@@ -114,12 +116,36 @@ class ClipAttention:
+         self.step = self.used = self.dense = self.partial = 0
+         self.disabled = False
+         self.op = self.order = None
++        self.pair_bias = None
+         self.tau = 0.8
+         self.spatial = True
+         self.group = 8
+         self.estimates = {}
+         self.check_first = False
+ 
++    def set_grid(self, grid):
++        if grid != self.grid:
++            self.grid = grid
++            self.order = None
++
++    def set_pairs(self, keep, groups, valid):
++        if self.mode != "sol" or self.disabled or len(keep) == valid:
++            return
++        order, video = video_order(self.grid, self.first_frame, valid, keep.device, self.spatial)
++        remap = order.new_full((valid,), -1)
++        remap[keep] = torch.arange(len(keep), device=keep.device)
++        short = remap[order]
++        self.order = short[short >= 0]
++        self.video = video - (valid - len(keep))
++        # Compensate for the number of keys represented by each row.
++        bias = torch.zeros(len(keep), device=keep.device, dtype=torch.float32)
++        for size, slots in groups:
++            bias[slots] = math.log(size)
++        self.pair_bias = bias[self.order]
++
++    def clear_pairs(self):
++        self.order = self.pair_bias = None
++
+     def begin_step(self):
+         self.step += 1
+         if self.edge is not None:
+@@ -156,9 +182,9 @@ class ClipAttention:
+                 return False
+             self.check_first = arch.upper()
+             self.op = kernel(self.mode, q.device)
+-            if self.mode == "sol":
+-                self.order, self.video = video_order(self.grid, self.first_frame, valid, q.device, self.spatial)
+             log.info("MAGI-2 preparing %s for %d tokens, group %d", self.mode, valid, self.group)
++        if self.mode == "sol" and self.order is None:
++            self.order, self.video = video_order(self.grid, self.first_frame, valid, q.device, self.spatial)
+         if self.mode == "sol" and (len(self.order) != valid or self.order.device != q.device):
+             self._disable("changed layout")
+             return False
+@@ -198,7 +224,7 @@ class ClipAttention:
+                     hs, ks = slice(start, start+self.group), slice(start//8, start//8+1)
+                     args = q[:valid, hs], k[:valid, ks], v[:valid, ks], sinks[hs]
+                     if self.mode == "sol":
+-                        result = sol_group(self.op, *args, self.order, self.video, self.tau)
++                        result = sol_group(self.op, *args, self.order, self.video, self.tau, self.pair_bias)
+                     else:
+                         result = sage_group(self.op, *args)
+                     # Check the actual full-length group before overwriting any query.
+diff --git a/backend/hourglass.py b/backend/hourglass.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6284085a09ec16a4295f83c3b806fe8a6420a75
+--- /dev/null
++++ b/backend/hourglass.py
+@@ -0,0 +1,188 @@
++"""Spatial token groups for the middle MAGI-2 blocks of a single sampling run."""
++import logging
++
++import torch
++
++from .magi2 import ForwardContext
++
++
++class Hourglass:
++    def __init__(self, seq, rope):
++        self.grid = seq.grid
++        t, h, w = self.grid
++        self.axis = 2 if w % 2 == 0 else 1
++        self.coarse = (t, h, w // 2) if self.axis == 2 else (t, (h + 1) // 2, w)
++        self.video = seq.V
++        self.count = t * self.coarse[1] * self.coarse[2]
++        # Generated video is the first span both before and after stable modality sorting.
++        tail = seq.coords[self.video:]
++        coords = torch.cat((self.pool(seq.coords[:self.video]), tail))
++        self.rope = rope(coords)
++        self.ctx = ForwardContext(seq.modality[self.video - self.count:], seq.valid - self.video + self.count)
++        logging.getLogger(__name__).info("MAGI-2 Hourglass blocks 13-28: %s -> %s, %d -> %d tokens",
++                                         self.grid, self.coarse, seq.valid, self.ctx.valid)
++
++    def pool(self, rows):
++        h, w = self.grid[1:]
++        x = rows.view(-1, h, w, rows.shape[-1])
++        if self.axis == 2:
++            return x.unflatten(2, (w // 2, 2)).mean(3).flatten(0, 2)
++        if h % 2:
++            x = torch.cat((x, x[:, -1:]), dim=1)
++        return x.unflatten(1, ((h + 1) // 2, 2)).mean(2).flatten(0, 2)
++
++    def transfer(self, fine, small, restore):
++        # Bound scratch memory to one frame even for 24576-wide mHC states.
++        h, w = self.grid[1:]
++        rows = self.coarse[1] * self.coarse[2]
++        for frame, group in zip(fine[:self.video].split(h*w), small[:self.count].split(rows)):
++            pooled = self.pool(frame)
++            if restore:
++                # Retain the fine spatial residual and broadcast only the middle-block update.
++                delta = (group - pooled).view(*self.coarse[1:], -1)
++                frame.view(h, w, -1).add_(delta.repeat_interleave(2, dim=self.axis-1)[:h])
++            else:
++                group.copy_(pooled)
++        if restore:
++            fine[self.video:].copy_(small[self.count:])
++        else:
++            small[self.count:].copy_(fine[self.video:])
++
++    def merge(self, hidden, attention):
++        small = hidden.new_empty((len(self.ctx.perm), hidden.shape[1]))
++        self.transfer(hidden, small, False)
++        if attention is not None:
++            attention.set_grid(self.coarse)
++        return small, self.rope, self.ctx
++
++    def restore(self, hidden, small, attention):
++        self.transfer(hidden, small, True)
++        if attention is not None:
++            attention.set_grid(self.grid)
++
++
++class PortraitHourglass:
++    """Keep the upper-centre portrait region and rank peripheral pairs per frame."""
++
++    def __init__(self, seq, rope, first_frame):
++        self.seq, self.rope = seq, rope
++        t, h, w = seq.grid
++        y = (torch.arange(h, device=seq.coords.device) + 0.5) / h
++        x = (torch.arange(w, device=seq.coords.device) + 0.5) / w
++        outside = ((y[:, None] - 0.345) / 0.32).square() + ((x - 0.5) / 0.41).square() > 1
++        pairs = torch.arange(h * w, device=x.device).view(h, w)[:, :w//2*2].reshape(-1, 2)
++        pairs = pairs[outside.flatten()[pairs].all(1)]
++        offsets = torch.arange(int(first_frame), t, device=x.device) * (h * w)
++        self.candidates = pairs + offsets[:, None, None]
++        self.limit = min(h * w // 5, len(pairs))
++
++    def select(self, hidden):
++        # Compare each of the four mHC streams, with a strided sample of its channels.
++        pairs = self.candidates.to(hidden.device)
++        features = hidden[:self.seq.V].view(self.seq.V, 4, -1)[:, :, ::32]
++        scores = []
++        for chunk in pairs.split(4):
++            a, b = features[chunk].float().unbind(2)
++            diff = (a - b).square().sum(-1)
++            energy = a.square().sum(-1) + b.square().sum(-1)
++            scores.append((diff / energy.clamp_min(1e-8)).amax(-1))
++        score = torch.cat(scores)
++        best = score.topk(self.limit, largest=False).indices
++        return (pairs.gather(1, best.unsqueeze(-1).expand(-1, -1, 2)).reshape(-1, 2),)
++
++    def merge(self, hidden, attention):
++        seq = self.seq
++        groups = self.select(hidden)
++        retained = torch.ones(seq.V, dtype=torch.bool, device=hidden.device)
++        for group in groups:
++            retained[group[:, 1:]] = False
++        keep = retained.nonzero().flatten()
++        n = len(keep)
++        removed = seq.V - n
++        small = hidden.new_empty((len(hidden) - removed, hidden.shape[1]))
++        torch.index_select(hidden, 0, keep, out=small[:n])
++        small[n:].copy_(hidden[seq.V:])
++        device = seq.coords.device
++        rows = torch.cat((keep.to(device), torch.arange(seq.V, seq.total, device=device)))
++        coords = seq.coords[rows]
++        self.mapping = []
++        for group in groups:
++            slots = torch.searchsorted(keep, group[:, 0].contiguous())
++            self.mapping.append((group, slots))
++            coords[slots.to(device)] = seq.coords[group.to(device)].mean(1)
++            for src, dst in zip(group.split(512), slots.split(512)):
++                small.index_copy_(0, dst, self.average(hidden, src))
++        self.keep = keep
++        ctx = ForwardContext(seq.modality[rows], seq.valid - removed)
++        if attention is not None:
++            attention.set_pairs(rows[:ctx.valid], [(g.shape[1], s.to(device)) for g, s in self.mapping], seq.valid)
++        logging.getLogger(__name__).info("MAGI-2 %s: %s groups, %d -> %d tokens",
++                                         type(self).__name__, {g.shape[1]: len(g) for g in groups}, seq.valid, ctx.valid)
++        return small, self.rope(coords), ctx
++
++    @staticmethod
++    def average(hidden, src):
++        if src.shape[1] == 2:
++            return torch.lerp(hidden[src[:, 0]], hidden[src[:, 1]], 0.5)
++        return hidden[src].mean(1)
++
++    def restore(self, hidden, small, attention):
++        # Keep the fine residual by broadcasting only the middle-block change.
++        for group, slots in self.mapping:
++            for src, dst in zip(group.split(512), slots.split(512)):
++                delta = small[dst] - self.average(hidden, src)
++                small.index_copy_(0, dst, hidden[src[:, 0]] + delta)
++                for col in src[:, 1:].unbind(1):
++                    hidden.index_copy_(0, col, hidden[col] + delta)
++        hidden.index_copy_(0, self.keep, small[:len(self.keep)])
++        hidden[self.seq.V:].copy_(small[len(self.keep):])
++        del self.mapping, self.keep
++        if attention is not None:
++            attention.clear_pairs()
++
++
++class TieredHourglass(PortraitHourglass):
++    """Rank 2x2 cells per frame. Odd borders and any conditioning frame stay native."""
++
++    def __init__(self, seq, rope, first_frame):
++        self.seq, self.rope = seq, rope
++        self.first = int(first_frame)
++        t, h, w = seq.grid
++        device = seq.coords.device
++        cells = torch.arange(h*w, device=device).view(h, w)[:h//2*2, :w//2*2]
++        self.cells = cells.reshape(h//2, 2, w//2, 2).transpose(1, 2).reshape(-1, 4)
++        y = (torch.arange(h//2, device=device) * 2 + 1) / h
++        x = (torch.arange(w//2, device=device) * 2 + 1) / w
++        radius = ((y[:, None] - 0.345) / 0.25).square() + ((x - 0.5) / 0.28).square()
++        self.center = (-radius.flatten()).exp()
++        self.quads = min(len(self.cells), round(h*w * 0.45 / 4))
++        self.pairs = min(len(self.cells) - self.quads, round(h*w * 0.40 / 4))
++
++    def select(self, hidden):
++        t, h, w = self.seq.grid
++        device = hidden.device
++        cells = self.cells.to(device)
++        frames = t - self.first
++        if not frames or not len(cells):
++            return cells[:0].reshape(0, 2), cells[:0]
++        features = hidden[:self.seq.V].view(t, h*w, 4, -1)[self.first:, :, :, ::64]
++        features = torch.nn.functional.normalize(features.float(), dim=-1)
++        a, b, c, d = features[:, cells].unbind(2)
++        horizontal = ((a-b).square().sum(-1) + (c-d).square().sum(-1)).amax(-1)
++        vertical = ((a-c).square().sum(-1) + (b-d).square().sum(-1)).amax(-1)
++        risk = horizontal + vertical
++        if frames > 1:
++            motion = features.diff(dim=0).square().sum(-1).amax(-1)[:, cells].amax(-1)
++            risk[1:] += 0.2 * motion
++            risk[:-1] += 0.2 * motion
++            smooth = torch.nn.functional.avg_pool1d(risk.T[None], 3, 1, 1, count_include_pad=False)
++            risk = risk.lerp(smooth[0].T, 0.3)
++        risk += risk.mean(1, keepdim=True) * self.center.to(device)
++        order = risk.argsort(1)
++        offsets = torch.arange(self.first, t, device=device)[:, None, None] * (h*w)
++        quads = cells[order[:, :self.quads]] + offsets
++        mid = order[:, self.quads:self.quads + self.pairs]
++        pair_cells = cells[mid] + offsets
++        swap = (vertical < horizontal).gather(1, mid)
++        pairs = torch.where(swap[..., None], pair_cells[:, :, [0, 2, 1, 3]], pair_cells)
++        return pairs.reshape(-1, 2), quads.reshape(-1, 4)
+diff --git a/backend/materials.py b/backend/materials.py
+index ab0efab7d32f47e042d9371dcf67e9b3b14953f9..8983b618b8f268575f7a12cee8592ee344ccef2a 100644
+--- a/backend/materials.py
++++ b/backend/materials.py
+@@ -21,7 +21,7 @@ def files_in_input(files):
+     if not isinstance(files, str) or len(files) > 32768:
+         raise ValueError("请在素材输入里重新选择文件。")
+     record = json.loads(files)
+-    if not isinstance(record, dict) or set(record) - {"images", "video", "audio", "sound"}:
++    if not isinstance(record, dict) or set(record) - {"images", "video", "audio", "sound", "single_reference", "storyboard_2x2"}:
+         raise ValueError("素材格式有误，请重新选择文件。")
+     images = record.get("images", [])
+     sound = record.get("sound", True)
+@@ -156,11 +156,17 @@ def read_materials(files):
+                              ReferenceGroup, check_limits)
+ 
+     images, videos, audios, sound = files_in_input(files)
++    record = json.loads(files)
+     first, groups = None, []
+     for path in images:
+         with Image.open(path) as source:
+             rgb = np.array(ImageOps.exif_transpose(source).convert("RGB"), dtype=np.uint8)
+-        if len(images) == 1:
++        if len(images) == 1 and record.get("storyboard_2x2") is True:
++            h, w = rgb.shape[0] // 2, rgb.shape[1] // 2
++            first = torch.from_numpy(rgb[:h, :w]).unsqueeze(0).float().div_(255)
++            for panel in (rgb[:h, -w:], rgb[-h:, :w], rgb[-h:, -w:]):
++                groups.append(ReferenceGroup(kind="image", image=panel.copy()))
++        elif len(images) == 1 and record.get("single_reference") is not True:
+             first = torch.from_numpy(rgb).unsqueeze(0).float().div_(255)
+         else:
+             groups.append(ReferenceGroup(kind="image", image=rgb))
+diff --git a/backend/sampler.py b/backend/sampler.py
+index 791ff9f114a8c28ee6f6aac54059582bd379d4f1..7fc713617ce7b13ff52070fcf51d94f69560bf2c 100644
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -1,5 +1,6 @@
+-"""Sand AI's MAGI-2 Euler schedules adapted for an interruptible ComfyUI sampler."""
++"""Interruptible MAGI-2 sampling on separate shifted video and audio schedules."""
+ from contextlib import closing
++from functools import partial
+ import hashlib
+ import logging
+ import math
+@@ -11,6 +12,7 @@ import torch
+ 
+ from . import GENERATION_FPS, grouped
+ from .data_proxy import References, Sequence
++from .hourglass import Hourglass, PortraitHourglass, TieredHourglass
+ from .references import ReferenceLatents, reference_token_count, validate_reference_latents
+ from .stream import StreamingTransformer, config
+ 
+@@ -76,10 +78,27 @@ def _prepare_refs(references, root, device):
+     )
+ 
+ 
++def _unipc(times):
++    try:
++        from diffusers import UniPCMultistepScheduler
++    except ImportError as exc:
++        raise RuntimeError("UniPC2 requires diffusers with flow sigma support.") from exc
++
++    solver = UniPCMultistepScheduler(
++        solver_order=2, solver_type="bh2", prediction_type="flow_prediction",
++        use_flow_sigmas=True, flow_shift=1.0, lower_order_final=True,
++    )
++    # MAGI-2 has already applied the modality-specific shift.
++    solver.set_timesteps(sigmas=times[:-1].numpy())
++    solver.set_begin_index(0)
++    return solver
++
++
+ @torch.inference_mode()
+ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+            first_frame=None, progress=lambda done, total: None, interrupt=lambda: None,
+-           *, files=None, session=None, references=None):
++           *, files=None, session=None, references=None, predict_at=(), adaptive_prediction=False, hourglass_end=0,
++           portrait_hourglass=False, tiered_hourglass=False, prediction_thresholds=(0.24, 0.24), sampler_name="Euler"):
+     """Joint audio and video denoising with optional clean first-frame and R2V reference conditioning."""
+     if width % 16 or height % 16 or min(width, height) < 32 or steps < 1:
+         raise ValueError("Width and height must be multiples of 16, and steps must be positive")
+@@ -109,6 +128,12 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+     schedule = torch.linspace(1., 0., steps + 1, device="cpu")
+     vt = ec.shift * schedule / (1 + (ec.shift - 1)*schedule)
+     at = ec.audio_shift * schedule / (1 + (ec.audio_shift - 1)*schedule)
++    if sampler_name == "UniPC2":
++        video_solver, audio_solver = _unipc(vt), _unipc(at)
++        vt, at = video_solver.sigmas, audio_solver.sigmas
++        log.info("MAGI-2 UniPC2 BH2, %d steps, video shift %s, audio shift %s", steps, ec.shift, ec.audio_shift)
++    elif sampler_name != "Euler":
++        raise ValueError(f"Unknown MAGI-2 sampler: {sampler_name}")
+     layers = cfg.arch_config.num_layers
+     done = 0
+ 
+@@ -146,6 +171,16 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                 reason = None
+             if reason:
+                 log.warning("MAGI-2 using PyTorch expert projections because %s. Sampling may be slower.", reason)
++        last_skip = -1
++        skipped = 0
++        middle = model
++        if hourglass_end >= 2:
++            if tiered_hourglass or portrait_hourglass:
++                merger = TieredHourglass if tiered_hourglass else PortraitHourglass
++                merge = merger(seq, model.pre.rope, first_frame is not None)
++            else:
++                merge = Hourglass(seq, model.pre.rope)
++            middle = partial(model, hourglass=merge)
+         for i in range(steps):
+             before = _storage_bytes()
+             start = time.perf_counter()
+@@ -153,9 +188,46 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+             if first_frame is not None:
+                 video[:, :1].copy_(first_frame)
+                 times[0] = 0
+-            v, u = seq.forward(model, video, times, audio, float(at[i]))
+-            video.sub_(v * (vt[i] - vt[i+1]).to(device))
+-            audio.sub_(u * (at[i] - at[i+1]).to(device))
++            predict_now = i in predict_at
++            if adaptive_prediction and 3 <= i < steps - 2 and i - last_skip >= 3 and skipped < 2:
++                # Ignore the pinned first frame when measuring velocity drift.
++                start_frame = int(first_frame is not None)
++                moving = v[:, start_frame:]
++                video_change = (moving - prev_v[:, start_frame:]).norm() / moving.norm().clamp_min(1e-8)
++                audio_change = (u - prev_u).norm() / u.norm().clamp_min(1e-8)
++                video_limit, audio_limit = prediction_thresholds
++                predict_now = video_change.item() < video_limit and audio_change.item() < audio_limit
++                log.info("MAGI-2 adaptive step %d/%d video %.4f audio %.4f: %s",
++                         i+1, steps, video_change.item(), audio_change.item(), "predict" if predict_now else "full")
++            if predict_now:
++                interrupt()
++                if adaptive_prediction and swap.attention_fn is not None:
++                    swap.attention_fn.begin_step()
++                last_skip = i
++                skipped += 1
++                # Dampen the linear forecast on each modality's shifted time grid.
++                def predict(prev, last, ts):
++                    ratio = float((ts[i] - ts[i-1]) / (ts[i-1] - ts[i-2]))
++                    return torch.lerp(last, prev, -0.5 * ratio)
++
++                v = predict(prev_v, v, vt)
++                u = predict(prev_u, u, at)
++                del prev_v, prev_u
++                done += layers
++                progress(done, steps * layers)
++                log.info("MAGI-2 predicted step %d/%d from cached velocities", i+1, steps)
++            else:
++                if adaptive_prediction and 2 <= i < steps - 3 and i - last_skip >= 2 and skipped < 2:
++                    prev_v, prev_u = v.clone(), u.clone()
++                v, u = seq.forward(middle if 0 < i < hourglass_end else model, video, times, audio, float(at[i]))
++                if i + 2 in predict_at:
++                    prev_v, prev_u = v.clone(), u.clone()
++            if sampler_name == "UniPC2":
++                video = video_solver.step(v, video_solver.timesteps[i], video).prev_sample
++                audio = audio_solver.step(u, audio_solver.timesteps[i], audio).prev_sample
++            else:
++                video.sub_(v * (vt[i] - vt[i+1]).to(device))
++                audio.sub_(u * (at[i] - at[i+1]).to(device))
+             if first_frame is not None:
+                 video[:, :1].copy_(first_frame)
+             if not (torch.isfinite(video).all() & torch.isfinite(audio).all()).item():
+diff --git a/backend/stream.py b/backend/stream.py
+index 49009b0438dfe270b6268bc6538a208d4c855e64..e385def81bb325c826f31229f630c2cce0617aa9 100644
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -721,7 +721,7 @@ class StreamingTransformer:
+             self._staging.clear()
+             self._staging = None
+ 
+-    def _run_layers(self, hidden, rope, ctx):
++    def _run_layers(self, hidden, rope, ctx, hourglass=None):
+         layer_files = self.files[1:]
+         warm_enabled = self.options.prefetch and rope.is_cuda and supports_readahead()
+         workers = readahead_workers(rope.device, self.cache) if warm_enabled else 1
+@@ -765,6 +765,7 @@ class StreamingTransformer:
+                 u0 = disk_indices[0]
+                 warmer.schedule(layer_files[u0], self._disk_plan[u0][0], current_bytes=0)
+             pos = 0
++            state = hidden, rope, ctx
+             for i, file in enumerate(layer_files):
+                 is_disk = pos < len(disk_indices) and disk_indices[pos] == i
+                 if is_disk:
+@@ -773,22 +774,27 @@ class StreamingTransformer:
+                     u_next = disk_indices[pos + 1]
+                     warmer.schedule(layer_files[u_next], self._disk_plan[u_next][0],
+                                     current_bytes=self._disk_plan[i][1])
+-                run_layer(file, i, hidden, rope, ctx, self.cfg, self.options, self.interrupt,
++                if hourglass is not None and i == 12:
++                    state = hourglass.merge(hidden, self.options.attention_fn)
++                run_layer(file, i, *state, self.cfg, self.options, self.interrupt,
+                           self.cache, staging=self._staging,
+                           on_consumed=warmer.evict_consumed if (is_disk and evict_uncached) else None)
++                if hourglass is not None and i == 27:
++                    hourglass.restore(hidden, state[0], self.options.attention_fn)
++                    state = hidden, rope, ctx
+                 if is_disk:
+                     warmer.finish_layer(file, evict=evict_uncached)
+                     pos += 1
+                 self.on_layer()
+ 
+     @torch.inference_mode()
+-    def __call__(self, x, text, coords, modality, time_features, valid):
++    def __call__(self, x, text, coords, modality, time_features, valid, *, hourglass=None):
+         ctx = m.ForwardContext(modality, valid)
+         rope = self.pre.rope(coords)
+         with residual_buffer(x, self.pre.width, self.options) as hidden:
+-            return self._forward(x, text, ctx, time_features, rope, hidden)
++            return self._forward(x, text, ctx, time_features, rope, hidden, hourglass)
+ 
+-    def _forward(self, x, text, ctx, time_features, rope, hidden):
++    def _forward(self, x, text, ctx, time_features, rope, hidden, hourglass):
+         size = self.options.token_chunk
+         staging = (x.new_empty(size, self.pre.width, dtype=hidden.dtype)
+                    if x.device != hidden.device else None)
+@@ -828,7 +834,7 @@ class StreamingTransformer:
+                 stats.fast_cpus = mask.bit_count()
+             if mask and stats.step == 0:
+                 logging.getLogger(__name__).info("MAGI-2 sampling on %d fast logical CPUs (scoped)", mask.bit_count())
+-            self._run_layers(hidden, rope, ctx)
++            self._run_layers(hidden, rope, ctx, hourglass)
+         out = x.new_zeros(len(x), self.post.out_dim)
+         for sl, kind, _ in chunks(ctx.sizes, size):
+             if kind == m.TEXT:
+diff --git a/nodes.py b/nodes.py
+index fdb8e3d3a3d0f7fa825d5e4e3efe8461a5c455b1..1063519ef47953af8c486e5ec5e284dae5cf1e3f 100644
+--- a/nodes.py
++++ b/nodes.py
+@@ -314,7 +314,7 @@ class MAGI2ReferenceInputs:
+     RETURN_TYPES = ("WFMAGI2_MATERIALS",)
+     RETURN_NAMES = ("materials",)
+     FUNCTION = "collect"
+-    DESCRIPTION = "无素材时文生视频，单图作首帧，2–9 张图全部作参考。视频、独立音频各最多 10 段，每段 2–30 秒，每类合计最多 60 秒。填满自动添一个空位。"
++    DESCRIPTION = "无素材时文生视频，单图默认作首帧，可改作参考。2–9 张图全部作参考。视频、独立音频各最多 10 段，每段 2–30 秒，每类合计最多 60 秒。填满自动添一个空位。"
+ 
+     @classmethod
+     def INPUT_TYPES(cls):
+@@ -409,6 +409,16 @@ class MAGI2EncodeFrame:
+ 
+ 
+ class MAGI2Sampler:
++    GENERATION_PRESETS = {
++        "极速模式": (8, True, "原版预测"),
++        "均衡模式": (8, False, "普通预测"),
++        "质量模式": (10, False, "保守预测"),
++    }
++    PREDICTION_PRESETS = {
++        "原版预测": (0.24, 0.24),
++        "保守预测": (0.24, 0.35),
++        "普通预测": (0.30, 0.45),
++    }
+     CATEGORY = "WF-MAGI2 加速节点"
+     RETURN_TYPES = ("WFMAGI2_SAMPLES",)
+     RETURN_NAMES = ("samples",)
+@@ -435,6 +445,18 @@ class MAGI2Sampler:
+             "tile_720p": ("BOOLEAN", {
+                 "default": False, "label_on": "开启 · 内存卸载", "label_off": "关闭 · 常规",
+                 "tooltip": "720P 分块计算（默认关）。短边 ≥720 px 且使用 CUDA 时，将残差存入系统内存，分块送入显卡。节省显存，会增加 RAM 占用和耗时。不会切视频、改分辨率或改变 VAE 解码设置。"}),
++            "predict_one_step": ("BOOLEAN", {"default": False, "tooltip": "实验：用前两步的音视频速度预测一个中间步，至少 4 步。可能影响动作和声音。"}),
++            "predict_steps_4_7": ("BOOLEAN", {"default": False, "tooltip": "实验：至少 8 步时预测第 4、7 步，优先于单步预测。可能影响口型和声音。"}),
++            "adaptive_prediction": ("BOOLEAN", {"default": False, "tooltip": "音视频变化均低于预设阈值时最多预测两步。优先于固定预测，保留前三步和最后两步。"}),
++            "token_hourglass": ("BOOLEAN", {"default": False, "tooltip": "实验：从第 2 步起在中间 16 层合并相邻视频 Token。延长合并可能造成颗粒和细节损失。"}),
++            "hourglass_end": ("INT", {"default": 0, "min": 0, "max": 100, "tooltip": "最后使用合并的采样步。0 表示前半程，首尾步始终保持完整。"}),
++            "portrait_hourglass": ("BOOLEAN", {"default": False, "tooltip": "需开启 Hourglass。保留画面中上部椭圆区域，仅合并外围最相似的相邻位置。适合居中自拍，不跟踪人脸。"}),
++            "tiered_hourglass": ("BOOLEAN", {"default": False, "tooltip": "需开启 Hourglass。优先使用分级合并，按空间细节、运动和中上部位置选择保留、二合一或四合一。"}),
++            "prediction_preset": (list(cls.PREDICTION_PRESETS), {"default": "原版预测", "tooltip": "仅在自适应预测开启时生效。视频 / 音频阈值：原版 0.24 / 0.24，保守 0.24 / 0.35，普通 0.30 / 0.45。"}),
++            "sampler_name": (["Euler", "UniPC2"], {"default": "Euler", "tooltip": "UniPC2 使用二阶 UniPC BH2，音视频分别沿原有时间表采样。"}),
++            "generation_preset": (["手动", *cls.GENERATION_PRESETS], {
++                "default": "手动", "lh_presets": cls.GENERATION_PRESETS,
++                "tooltip": "极速固定预测第 4、7 步。均衡和质量自动判断。三档均使用 Euler 并关闭 Hourglass。选手动可自行调整。"}),
+         }}
+ 
+     @classmethod
+@@ -465,7 +487,9 @@ class MAGI2Sampler:
+ 
+     def run(self, model, text, width, height, seconds, fps, steps, seed,
+             first_frame=None, ref_latents=None, release_between_stages=True, expert_io="auto",
+-            expand_cache=True, attention_mode="nodes", tile_720p=False):
++            expand_cache=True, attention_mode="nodes", tile_720p=False, predict_one_step=False, predict_steps_4_7=False,
++            adaptive_prediction=False, token_hourglass=False, hourglass_end=0, portrait_hourglass=False, tiered_hourglass=False,
++            prediction_preset="原版预测", sampler_name="Euler", generation_preset="手动"):
+         from time import perf_counter
+         from .backend.auto_accel import clip_options
+         from .backend.finish import frame_count, run_stats
+@@ -475,6 +499,11 @@ class MAGI2Sampler:
+         from .backend.sampler import lengths, sample
+         from .backend.memory import activation_reserve, plan_clip
+ 
++        if generation_preset != "手动":
++            steps, predict_steps_4_7, prediction_preset = self.GENERATION_PRESETS[generation_preset]
++            adaptive_prediction = not predict_steps_4_7
++            predict_one_step = token_hourglass = portrait_hourglass = tiered_hourglass = False
++            sampler_name = "Euler"
+         root, swap, files = model[:3]
+         session = model[3] if len(model) > 3 else None
+         if fps not in GENERATION_FPS:
+@@ -495,7 +524,13 @@ class MAGI2Sampler:
+             self._release("encoding -> sampling")
+         device, interrupt = _prepare(activation_reserve(tokens))
+         grid = (t, height // 16, width // 16)
+-        with clip_options(swap, device, grid, tokens, steps, first_frame is not None, session is not None,
++        predict_at = ()
++        if not adaptive_prediction and predict_steps_4_7 and steps >= 8:
++            predict_at = (3, 6)
++        elif not adaptive_prediction and predict_one_step and steps >= 4:
++            predict_at = (max(2, (steps - 1) // 2),)
++        forwards = steps - len(predict_at)
++        with clip_options(swap, device, grid, tokens, forwards, first_frame is not None, session is not None,
+                           expert_io=expert_io, expand_cache=expand_cache, attention_mode=attention_mode,
+                           tile_720p=tile_720p) as options:
+             stats = options.expert_stats
+@@ -507,7 +542,10 @@ class MAGI2Sampler:
+             video, audio = sample(
+                 root, planned, text, width, height, seconds, fps, steps, seed, device,
+                 first_frame=first_frame, progress=bar.update_absolute, interrupt=interrupt,
+-                files=files, session=session, references=ref_latents,
++                files=files, session=session, references=ref_latents, predict_at=predict_at, adaptive_prediction=adaptive_prediction,
++                hourglass_end=min(hourglass_end or steps // 2, steps - 1) if token_hourglass else 0,
++                portrait_hourglass=portrait_hourglass, tiered_hourglass=tiered_hourglass,
++                prediction_thresholds=self.PREDICTION_PRESETS[prediction_preset], sampler_name=sampler_name,
+             )
+         if release:
+             self._release("sampling -> decoding")
+diff --git a/web/materials.js b/web/materials.js
+index 0cf6d9346dd8f051d1c0dc650561b3f6e0dcaffd..b3ab3acb0d6e03566e0fc0aa6fd518f46b16c987 100644
+--- a/web/materials.js
++++ b/web/materials.js
+@@ -30,7 +30,7 @@ function button(parent,cls,label,action) {
+ 
+ // Unfilled boxes are display only. The graph stores file names in reference order.
+ export function materials(node, root, name) {
+-    root.innerHTML='<section class="materials"><header><b class="mode"></b></header>'+
++    root.innerHTML='<section class="materials"><header><b class="mode"></b><button type="button" class="single" hidden></button></header>'+
+         kinds.map(kind=>'<div class="sub"><strong>'+mediaSpec[kind].text+'</strong>'+
+             '<span class="count '+kind+'Count"></span>'+
+             (kind==="video"?'<button type="button" class="sound" hidden></button>':"")+'</div>'+
+@@ -38,6 +38,9 @@ export function materials(node, root, name) {
+         '<div role="status" aria-live="polite" class="feedback"></div></section>';
+     const el=key=>root.querySelector("."+key);
+     const feedback=el("feedback"),sound=el("sound");
++    const board=button(el("mode").parentElement,"board","左上锁首帧，其余按顺序作 ref_1、ref_2、ref_3",()=>{
++        if(current())assignFiles({...data,storyboard_2x2:!data.storyboard_2x2,single_reference:false});
++    });
+     let raw="{}", data=empty(), busy=false, timer, height=391;
+     const current=()=>!busy && node.mode!==2 && node.mode!==4;
+     function message(text="",warning=false) {
+@@ -52,6 +55,8 @@ export function materials(node, root, name) {
+             const packed={};
+             for(const key of ["images","video","audio"])if(next[key].length)packed[key]=next[key];
+             if(next.video.length && next.sound===false)packed.sound=false;
++            if(next.images.length===1 && next.single_reference)packed.single_reference=true;
++            if(next.images.length===1 && next.storyboard_2x2)packed.storyboard_2x2=true;
+             widget.value=JSON.stringify(packed);
+         });
+     }
+@@ -140,12 +145,20 @@ export function materials(node, root, name) {
+     }
+     function render() {
+         const n=data.images.length,other=!!(data.video.length||data.audio.length);
+-        el("mode").textContent=n>1?"多图参考":n===1?"首帧图生视频":other?"音视频参考":"文生视频";
++        const first=n===1 && !data.single_reference;
++        el("mode").textContent=n>1?"多图参考":first?"首帧图生视频":n===1?"单图参考":other?"音视频参考":"文生视频";
++        const single=el("single");
++        board.hidden=n!==1;
++        board.textContent=data.storyboard_2x2?"退出四宫格":"四宫格";
++        if(data.storyboard_2x2)el("mode").textContent="左上首帧 + 3 参考";
++        single.hidden=n!==1 || data.storyboard_2x2;
++        single.textContent=first?"改作参考":"锁定首帧";
++        single.onclick=()=>{if(current())assignFiles({...data,single_reference:first});};
+         sound.hidden=!data.video.length;
+         sound.setAttribute("aria-pressed",String(data.sound));
+         sound.textContent=data.sound?"原声已开":"原声已关";
+         sound.title="控制所有参考视频的原声，不影响独立音频";
+-        let order=0, extra=0;
++        let order=data.storyboard_2x2?3:0, extra=0;
+         for(const kind of kinds) {
+             const list=data[keyOf(kind)], [min,max]=bounds[kind];
+             const count=Math.min(max,Math.max(min,list.length+1));
+@@ -156,7 +169,7 @@ export function materials(node, root, name) {
+             grid.style.gridTemplateColumns="repeat("+cols+", minmax(0,1fr))";
+             extra+=(Math.ceil(count/cols)-1)*(kind==="image"?82:67);
+             for(let i=0;i<count;i++) {
+-                const token=list[i] && !(kind==="image" && n===1)?"ref_"+(++order):"";
++                const token=list[i] && !(kind==="image" && first)?"ref_"+(++order):"";
+                 slot(grid,kind,i,list[i],token);
+             }
+         }
+@@ -177,6 +190,8 @@ export function materials(node, root, name) {
+             if(!record||typeof record!=="object"||Array.isArray(record))throw Error();
+             data=empty();
+             data.sound=record.sound!==false;
++            data.single_reference=record.single_reference===true;
++            data.storyboard_2x2=record.storyboard_2x2===true && record.images?.length===1;
+             for(const kind of kinds) {
+                 const key=keyOf(kind);
+                 let list=record[key]??[];
+diff --git a/web/wf_magi2.js b/web/wf_magi2.js
+index b46851c07494556c42be9c1d0ad39ae50e39e5e6..9ec2fe0663e39716f1e83bae3039f331be24dd08 100644
+--- a/web/wf_magi2.js
++++ b/web/wf_magi2.js
+@@ -1,6 +1,6 @@
+ import { app } from "../../scripts/app.js";
+ import { api } from "../../scripts/api.js";
+-import { idOf } from "./graph.js";
++import { control, idOf } from "./graph.js";
+ import { materials } from "./materials.js";
+ import { acceleration, sampling } from "./controls.js";
+ 
+@@ -14,9 +14,30 @@ const labels = {
+     samples:"采样结果", model:"模型", video:"视频", audio:"音频", text:"提示词",
+     width:"宽度", height:"高度", seconds:"时长（秒）", fps:"帧率", steps:"采样步数", seed:"种子",
+     enabled:"加速", tile_720p:"720p 分块", keep_cache:"跨片缓存",
++    predict_one_step:"预测中间一步", predict_steps_4_7:"预测第 4、7 步", adaptive_prediction:"自适应预测",
++    token_hourglass:"Hourglass 合并", hourglass_end:"合并截止步",
++    portrait_hourglass:"人像细节保护", tiered_hourglass:"分级合并", prediction_preset:"预测预设", sampler_name:"采样器",
++    generation_preset:"生成预设",
+     text_encoder:"文本模型", vae:"视觉编码", audio_decoder:"声音模型", video_decoder:"视频解码",
+     tile_size:"解码块大小", images:"图像", prompt:"提示词"
+ };
++let presets;
++function syncPreset(node) {
++    const preset=control(node,"generation_preset");
++    if (!preset || !presets) return;
++    const selected=presets[preset.value];
++    const [steps,fixed,prediction_preset]=selected || [];
++    const fields={steps,predict_one_step:false,predict_steps_4_7:fixed,adaptive_prediction:!fixed,
++        token_hourglass:false,hourglass_end:0,portrait_hourglass:false,tiered_hourglass:false,
++        prediction_preset,sampler_name:"Euler"};
++    for (const [key,value] of Object.entries(fields)) {
++        const widget=control(node,key);
++        if (!widget) continue;
++        widget.disabled=!!selected;
++        if (selected) widget.value=value;
++    }
++    node.setDirtyCanvas?.(true,true);
++}
+ const memo=new WeakMap();
+ const originalCamera=new WeakMap();
+ function finishPanel(node, root) {
+@@ -150,8 +171,24 @@ app.registerExtension({
+         ds.offset=[Math.max(78/ ds.scale,(rect.width/2+18)/ds.scale-width/2),
+                    Math.max(135/ds.scale,(rect.height/2+32)/ds.scale-433)];
+     },
+-    nodeCreated(node) {install(node);},
+-    loadedGraphNode(node) {install(node);},
++    beforeRegisterNodeDef(_,data) {
++        if (data.name==="WFMAGI2Sampler") presets=data.input.optional.generation_preset?.[1].lh_presets;
++    },
++    nodeCreated(node) {
++        install(node);
++        if (idOf(node)!=="WFMAGI2Sampler") return;
++        const preset=control(node,"generation_preset");
++        if (!preset) return;
++        const changed=preset.callback;
++        preset.callback=function(...args) {
++            changed?.apply(this,args);
++            syncPreset(node);
++        };
++    },
++    loadedGraphNode(node) {
++        install(node);
++        if (idOf(node)==="WFMAGI2Sampler") syncPreset(node);
++    },
+     afterConfigureGraph() {
+         for (const node of app.graph?._nodes||[]) memo.get(node)?.();
+     },

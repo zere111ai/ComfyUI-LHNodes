@@ -2,6 +2,10 @@
 
 [简体中文](README_CN.md) · [Example workflows](example_workflows/) · [H3 Director guide](MINIMAX_H3_DIRECTOR.md) · [Changelog](CHANGELOG.md)
 
+**[MAGI-2 workflow and setup (中文)](MAGI2/README.md)** · [Workflow JSON](example_workflows/LH-MAGI2-v1.0.json) · Three Euler presets with LiteCa-style prediction. Experimental Hourglass merging is off by default.
+
+> The unofficial MAGI-2 modification is for non-commercial use. Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved. The [full MAGI agreement](MAGI2/LICENSE) and [NOTICE](MAGI2/NOTICE) apply to MAGI materials, including Annex 1, prior written commercial authorization, redistribution conditions in Section IV and model training restrictions in Section V.2.
+
 Plan shots, reuse characters and render video in ComfyUI. LHNodes brings together **MiniMax H3 Director**, **WAN animation and long-video queues**, **GNM face guides**, and image and video editing tools. The project started as ComfyUI-WanAni-SQR.
 
 **New · [Global asset library and shot queue](CHANGELOG.md)** — Save a character once with its image, alias and description. In another workflow, type `@` in a Shot field and choose the character. Queue only the shots you want to test.
