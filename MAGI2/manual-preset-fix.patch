@@ -1,0 +1,32 @@
+--- a/web/wf_magi2.js
++++ b/web/wf_magi2.js
+@@ -171,20 +171,17 @@
+         ds.offset=[Math.max(78/ ds.scale,(rect.width/2+18)/ds.scale-width/2),
+                    Math.max(135/ds.scale,(rect.height/2+32)/ds.scale-433)];
+     },
+-    beforeRegisterNodeDef(_,data) {
+-        if (data.name==="WFMAGI2Sampler") presets=data.input.optional.generation_preset?.[1].lh_presets;
+-    },
+-    nodeCreated(node) {
+-        install(node);
+-        if (idOf(node)!=="WFMAGI2Sampler") return;
+-        const preset=control(node,"generation_preset");
+-        if (!preset) return;
+-        const changed=preset.callback;
+-        preset.callback=function(...args) {
+-            changed?.apply(this,args);
+-            syncPreset(node);
++    beforeRegisterNodeDef(nodeType,data) {
++        if (data.name!=="WFMAGI2Sampler") return;
++        presets=data.input.optional.generation_preset?.[1].lh_presets;
++        const changed=nodeType.prototype.onWidgetChanged;
++        nodeType.prototype.onWidgetChanged=function(name,...args) {
++            const result=changed?.call(this,name,...args);
++            if (name==="generation_preset") syncPreset(this);
++            return result;
+         };
+     },
++    nodeCreated(node) {install(node);},
+     loadedGraphNode(node) {
+         install(node);
+         if (idOf(node)==="WFMAGI2Sampler") syncPreset(node);

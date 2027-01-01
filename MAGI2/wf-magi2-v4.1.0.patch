@@ -668,7 +668,7 @@ index 0cf6d9346dd8f051d1c0dc650561b3f6e0dcaffd..b3ab3acb0d6e03566e0fc0aa6fd518f4
                  const key=keyOf(kind);
                  let list=record[key]??[];
 diff --git a/web/wf_magi2.js b/web/wf_magi2.js
-index b46851c07494556c42be9c1d0ad39ae50e39e5e6..9ec2fe0663e39716f1e83bae3039f331be24dd08 100644
+index b46851c07494556c42be9c1d0ad39ae50e39e5e6..3879d0cedf77233b5d496f50c63a698a57bb364b 100644
 --- a/web/wf_magi2.js
 +++ b/web/wf_magi2.js
 @@ -1,6 +1,6 @@
@@ -710,26 +710,22 @@ index b46851c07494556c42be9c1d0ad39ae50e39e5e6..9ec2fe0663e39716f1e83bae3039f331
  const memo=new WeakMap();
  const originalCamera=new WeakMap();
  function finishPanel(node, root) {
-@@ -150,8 +171,24 @@ app.registerExtension({
+@@ -150,8 +171,21 @@ app.registerExtension({
          ds.offset=[Math.max(78/ ds.scale,(rect.width/2+18)/ds.scale-width/2),
                     Math.max(135/ds.scale,(rect.height/2+32)/ds.scale-433)];
      },
--    nodeCreated(node) {install(node);},
--    loadedGraphNode(node) {install(node);},
-+    beforeRegisterNodeDef(_,data) {
-+        if (data.name==="WFMAGI2Sampler") presets=data.input.optional.generation_preset?.[1].lh_presets;
-+    },
-+    nodeCreated(node) {
-+        install(node);
-+        if (idOf(node)!=="WFMAGI2Sampler") return;
-+        const preset=control(node,"generation_preset");
-+        if (!preset) return;
-+        const changed=preset.callback;
-+        preset.callback=function(...args) {
-+            changed?.apply(this,args);
-+            syncPreset(node);
++    beforeRegisterNodeDef(nodeType,data) {
++        if (data.name!=="WFMAGI2Sampler") return;
++        presets=data.input.optional.generation_preset?.[1].lh_presets;
++        const changed=nodeType.prototype.onWidgetChanged;
++        nodeType.prototype.onWidgetChanged=function(name,...args) {
++            const result=changed?.call(this,name,...args);
++            if (name==="generation_preset") syncPreset(this);
++            return result;
 +        };
 +    },
+     nodeCreated(node) {install(node);},
+-    loadedGraphNode(node) {install(node);},
 +    loadedGraphNode(node) {
 +        install(node);
 +        if (idOf(node)==="WFMAGI2Sampler") syncPreset(node);

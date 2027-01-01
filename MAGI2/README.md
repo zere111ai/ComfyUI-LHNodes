@@ -24,6 +24,14 @@ if ($LASTEXITCODE -eq 0) {
 
 重启 ComfyUI，强制刷新网页，拖入工作流。从「视频采样」底部选择「生成预设」。示例默认 544 × 720、10 秒、25 fps、种子 42。可直接文生视频。单图默认锁定首帧，点「改作参考」可自由构图。四宫格模式取左上为首帧，另三格作参考。动态调节的速度、幅度、镜头运动初始均为零。
 
+### 已安装首版的用户
+
+若切到「手动」后步数、预测或 Hourglass 仍无法编辑，更新 LHNodes 后，在 ComfyUI 根目录执行一次以下命令，再按 Ctrl+F5 强制刷新。此修复只更新 web/wf_magi2.js，保留现有工作流。新版完整补丁已包含修复，新装无需执行。
+
+~~~powershell
+git apply --directory=custom_nodes/WF-MAGI2 custom_nodes/ComfyUI-LHNodes/MAGI2/manual-preset-fix.patch
+~~~
+
 ## 如何选
 
 | 生成预设 | 步数 | LiteCa 类跨步预测 | 建议场景 |
