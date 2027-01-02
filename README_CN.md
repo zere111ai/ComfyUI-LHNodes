@@ -2,7 +2,13 @@
 
 [English](README.md) · [示例工作流](example_workflows/) · [H3 导演台指南](MINIMAX_H3_DIRECTOR.md) · [更新日志](CHANGELOG_CN.md)
 
-**[MAGI-2 导演台 v2.1](example_workflows/LH-MAGI2-Director-v2.1.json)** · [安装与升级](MAGI2/README.md) · 全片时间线、共享素材库与独立预测节点。默认 Euler 10 步，预测第 3、5、7 步。两组 RTX 5090 测试节省约 27%–28% 采样时间。
+## MAGI-2 导演台 · 6 步加速
+
+[6 步工作流](example_workflows/LH-MAGI2-Director-v2.1-Ludicrous-6step-SAGE-SOL.json) · [10 步工作流](example_workflows/LH-MAGI2-Director-v2.1.json) · [安装与升级](MAGI2/README.md) · [观看英文四宫格视频 · 8 秒，37 MB](https://raw.githubusercontent.com/zere111ai/ComfyUI-LHNodes/main/MAGI2/media/ink-slash-en.mp4)
+
+同一段 720p 墨刃镜头，RTX 5090 上的采样时间从 1136.3 秒降至 654.6 秒，**节省 42.4%**。右上角使用 Ludicrous LoRA、SAGE 和 SOL，Euler 6 步中由 LiteCa 预测第 4 步。四版使用相同的参考图、提示词和种子。
+
+[![墨刃四版对比，左上为基准，右上为 6 步加速，左下为 LiteCa，右下为 LiteCa 加 Hourglass](MAGI2/media/ink-slash-en.jpg)](https://raw.githubusercontent.com/zere111ai/ComfyUI-LHNodes/main/MAGI2/media/ink-slash-en.mp4)
 
 > MAGI-2 非官方修改版仅供非商业用途。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved. 使用及分发须遵守 [MAGI 完整协议](MAGI2/LICENSE) 和 [NOTICE](MAGI2/NOTICE)，包括附录 1、商业使用须事先书面授权、第四节分发条件及第五节第 2 款模型训练限制。
 

@@ -5,6 +5,30 @@
 > 基于 MAGI-2 的非官方修改，免费供非商业使用。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
 > 本目录中的 MAGI 相关材料适用 [MAGI Model Community License Agreement v1.0](LICENSE) 和 [NOTICE](NOTICE)。请遵守附录 1、第三节商业授权要求、第四节分发要求和第五节第 2 款模型训练限制。商业使用须事先取得单独书面授权。请勿用相关材料或输出训练或改进其他模型，例外以协议原文为准。
 
+## Ludicrous Preview · 6 步工作流
+
+[下载 6 步工作流](../example_workflows/LH-MAGI2-Director-v2.1-Ludicrous-6step-SAGE-SOL.json) · [下载 RadixArk LoRA](https://huggingface.co/RadixArk/MAGI-2-Ludicrous-Preview) · [英文对比视频，8 秒，四条音轨](https://raw.githubusercontent.com/zere111ai/ComfyUI-LHNodes/main/MAGI2/media/ink-slash-en.mp4)
+
+[![点击观看 720p 墨刃四版本对比](media/ink-slash-en.jpg)](https://raw.githubusercontent.com/zere111ai/ComfyUI-LHNodes/main/MAGI2/media/ink-slash-en.mp4)
+
+1. 按下方安装说明更新 WF-MAGI2。在 ComfyUI 的 `models/loras/mg2` 目录放入 `magi2_ludicrous_preview_lora_bf16.safetensors`，保留原文件名。权重另行下载，遵守发布者的非商业使用许可。
+2. 重启 ComfyUI，刷新浏览器并打开 6 步示例。在 DMD2 / Ludicrous LoRA 节点选择文件，强度 1.0。节点保留原 ID。加载器按 36 层、288 组投影验证本版权重，兼容旧 DMD2 工作流。
+3. 模型加载 → LoRA → SAGE → SOL → 手动 Euler 6 步。保持跨片缓存关闭。视频和音频 shift 为 7 和 3。独立 LiteCa 节点固定预测第 4 步，最多 1 次，TTC 校正开启，误差保护 0。关闭 LiteCa 即可对照 6 步实算。3/5/7 预设用于 10 步。
+4. SAGE 负责第 1、6 步。SOL 负责其余实算步。预测步不执行注意力。仅在节点模式下对 Ludicrous 开放此组合，旧 DMD2 和跨片缓存继续使用原生注意力。少于 12,288 个 token 或设备不支持时请检查实际回退日志。
+
+### 720p 墨刃测试
+
+RTX 5090、INT4 ConvRot、1280 × 720、25 fps、8 秒、种子 42。四版均用 SAGE 和 SOL。表中为单次采样各步计时之和，不含编码、解码和保存。公开工作流使用可替换的文生视频示例，不含测试参考图。
+
+| 画面 | 配置 | 采样时间 | 相对基准节省 |
+| --- | --- | ---: | ---: |
+| 左上 | Euler 10 步实算 | 1136.3 s | — |
+| 右上 | Ludicrous 6 步，预测第 4 步 | 654.6 s | 42.4% |
+| 左下 | Euler 10 步，预测第 3、5、7 步 | 825.9 s | 27.3% |
+| 右下 | 同左下，另在第 2、4 步使用分层 Hourglass 和 x₀ 运动保护 | 796.8 s | 29.9% |
+
+42.4% 是整套配置相对 10 步基准的收益。手势、墨流形状和细节会变化，长片和其他硬件需另测。小尺寸对照中，512 × 288、12.5 fps、8 秒、同一 LoRA 的原生 6 步用时 254.3 秒，启用 SAGE 和 SOL 后为 240.3 秒，叠加 LiteCa 后为 203.6 秒。
+
 ## 导演台与独立预测节点
 
 左侧加载模型、设置采样并选择「LH · MAGI-2 LiteCa 预测」，中间编辑整条视频，右侧解码保存。示例使用 960 × 544、25 fps、10 秒、Euler 10 步、种子 42，关闭 Hourglass。示例不带私人素材，可直接文生视频。
@@ -37,7 +61,7 @@ RTX 5090、INT4、Euler 10 步、25 fps、10 秒，按日志逐步求和，不�
 
 ## 安装
 
-先安装或更新 ComfyUI-LHNodes。仅更新 LHNodes 不会自动修改 WF-MAGI2。**全新安装与旧版升级二选一。**
+先安装或更新 ComfyUI-LHNodes。仅更新 LHNodes 不会自动修改 WF-MAGI2。**全新安装使用完整补丁。已有 v2.1 的用户直接看下方增量升级，v1.0 用户先升级到 v2.1。**
 
 ### 全新安装
 
@@ -68,7 +92,31 @@ if ($LASTEXITCODE -eq 0) {
 }
 ~~~
 
-两种安装方式都需要重启 ComfyUI，按 Ctrl+F5 刷新，再导入 v2.1 工作流。若采样器没有「LiteCa 独立预测」接口，请检查补丁是否应用到了当前运行的 WF-MAGI2 目录。
+### 已有 LH v2.1，添加 Ludicrous 支持
+
+仅适用于已应用旧 v2.1 补丁的 WF-MAGI2。全新安装已包含本次修改，跳过此步骤。
+
+~~~powershell
+$patch = "custom_nodes/ComfyUI-LHNodes/MAGI2/upgrade-v2.1-ludicrous.patch"
+git apply --directory=custom_nodes/WF-MAGI2 --check $patch
+if ($LASTEXITCODE -eq 0) {
+    git apply --directory=custom_nodes/WF-MAGI2 $patch
+}
+~~~
+
+### 可选实验 · x₀ 运动保护
+
+6 步工作流不需要此补丁。若要复现视频右下角的算法，在完成上述安装后单独应用此补丁。它会将分层 Hourglass 的运动评分替换为上一次实算的干净样本估计帧差。按 10 步工作流设置，启用 token_hourglass 和 tiered_hourglass，hourglass_end 设为 5，LiteCa 选择极速 3/5/7。撤销实验时先对这个补丁执行反向应用。
+
+~~~powershell
+$patch = "custom_nodes/ComfyUI-LHNodes/MAGI2/optional-x0-hourglass.patch"
+git apply --directory=custom_nodes/WF-MAGI2 --check $patch
+if ($LASTEXITCODE -eq 0) {
+    git apply --directory=custom_nodes/WF-MAGI2 $patch
+}
+~~~
+
+安装后需要重启 ComfyUI，按 Ctrl+F5 刷新，再导入所选工作流。若采样器没有「LiteCa 独立预测」接口，请检查补丁是否应用到了当前运行的 WF-MAGI2 目录。
 
 ## 旧版 v1.0 与断开独立节点时的采样器预设
 
@@ -97,4 +145,4 @@ LiteCa 的跨步预测思路已成功迁移到 MAGI-2。此实现分别缓存音
 
 ## 修改范围
 
-补丁修改 WF-MAGI2 的 nodes.py、backend/sampler.py、backend/stream.py、backend/clip_attention.py、backend/materials.py、web/materials.js、web/controls.js 和 web/wf_magi2.js，新增 backend/hourglass.py 和 backend/liteca.py。另附独立的 magi2_motion_slider 节点及运动方向文件。手动模式保留实验性 UniPC2，依赖支持自定义 flow sigmas 的 diffusers，三档预设均不需要它。
+补丁修改 WF-MAGI2 的 nodes.py、backend/auto_accel.py、backend/dmd2.py、backend/sampler.py、backend/stream.py、backend/clip_attention.py、backend/materials.py、web/materials.js、web/controls.js 和 web/wf_magi2.js，新增 backend/hourglass.py 和 backend/liteca.py。另附独立的 magi2_motion_slider 节点及运动方向文件。手动模式保留实验性 UniPC2，依赖支持自定义 flow sigmas 的 diffusers，三档预设均不需要它。

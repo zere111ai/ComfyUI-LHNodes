@@ -1,0 +1,1521 @@
+{
+  "id": "23b1c18d-91ea-4be0-929d-5d9cf2841eab",
+  "revision": 0,
+  "last_node_id": 28,
+  "last_link_id": 16,
+  "nodes": [
+    {
+      "id": 2,
+      "type": "WFMAGI2ModelLoader",
+      "pos": [
+        -1300,
+        120
+      ],
+      "size": [
+        340,
+        100
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2ModelLoader"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "COMBO",
+          "widget": {
+            "name": "model"
+          },
+          "link": null
+        },
+        {
+          "label": "缓存配置",
+          "localized_name": "swap",
+          "name": "swap",
+          "shape": 7,
+          "type": "WFMAGI2_SWAP",
+          "link": null
+        },
+        {
+          "label": "跨片缓存",
+          "localized_name": "keep_cache",
+          "name": "keep_cache",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "keep_cache"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        }
+      ],
+      "title": "模型加载",
+      "widgets_values": [
+        "auto",
+        false
+      ],
+      "widgets_values_named": {
+        "model": "auto",
+        "keep_cache": false
+      },
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 19,
+      "type": "WFMAGI2DMD2LoRA",
+      "pos": [
+        -1300,
+        263
+      ],
+      "size": [
+        350,
+        109
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "WFMAGI2DMD2LoRA"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 1
+        },
+        {
+          "name": "lora_name",
+          "type": "COMBO",
+          "widget": {
+            "name": "lora_name"
+          },
+          "link": null
+        },
+        {
+          "name": "strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "strength"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "Ludicrous Preview · 6 步",
+      "widgets_values": [
+        "mg2\\magi2_ludicrous_preview_lora_bf16.safetensors",
+        1.0
+      ],
+      "widgets_values_named": {
+        "lora_name": "mg2\\magi2_ludicrous_preview_lora_bf16.safetensors",
+        "strength": 1.0
+      },
+      "color": "#25514f",
+      "bgcolor": "#1c3035"
+    },
+    {
+      "id": 3,
+      "type": "WFMAGI2TextEncode",
+      "pos": [
+        -1300,
+        747
+      ],
+      "size": [
+        340,
+        120
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2TextEncode"
+      },
+      "inputs": [
+        {
+          "label": "文本模型",
+          "localized_name": "text_encoder",
+          "name": "text_encoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "text_encoder"
+          },
+          "link": null
+        },
+        {
+          "label": "提示词",
+          "localized_name": "prompt",
+          "name": "prompt",
+          "type": "STRING",
+          "widget": {
+            "name": "prompt"
+          },
+          "link": 12
+        },
+        {
+          "label": "素材",
+          "localized_name": "materials",
+          "name": "materials",
+          "shape": 7,
+          "type": "WFMAGI2_MATERIALS",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "label": "提示词",
+          "localized_name": "text",
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "slot_index": 0,
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "提示词",
+      "widgets_values": [
+        "auto",
+        ""
+      ],
+      "widgets_values_named": {
+        "text_encoder": "auto",
+        "prompt": ""
+      },
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 22,
+      "type": "WFMAGI2EncodeReferences",
+      "pos": [
+        -1300,
+        907
+      ],
+      "size": [
+        340,
+        130
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2EncodeReferences"
+      },
+      "inputs": [
+        {
+          "label": "视觉编码",
+          "localized_name": "vae",
+          "name": "vae",
+          "type": "COMBO",
+          "widget": {
+            "name": "vae"
+          },
+          "link": null
+        },
+        {
+          "label": "声音模型",
+          "localized_name": "audio_decoder",
+          "name": "audio_decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_decoder"
+          },
+          "link": null
+        },
+        {
+          "label": "素材",
+          "localized_name": "materials",
+          "name": "materials",
+          "shape": 7,
+          "type": "WFMAGI2_MATERIALS",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "label": "参考编码",
+          "localized_name": "ref_latents",
+          "name": "ref_latents",
+          "type": "WFMAGI2_REF_LATENTS",
+          "slot_index": 0,
+          "links": [
+            8
+          ]
+        },
+        {
+          "label": "首帧",
+          "localized_name": "first_frame",
+          "name": "first_frame",
+          "type": "WFMAGI2_FRAME",
+          "slot_index": 1,
+          "links": [
+            7
+          ]
+        }
+      ],
+      "title": "素材编码",
+      "widgets_values": [
+        "Wan2.2_VAE.pth",
+        "ear_vae.pyt"
+      ],
+      "widgets_values_named": {
+        "vae": "Wan2.2_VAE.pth",
+        "audio_decoder": "ear_vae.pyt"
+      },
+      "color": "#25495b",
+      "bgcolor": "#192c39"
+    },
+    {
+      "id": 23,
+      "type": "MAGI2MotionSlider",
+      "pos": [
+        -1300,
+        1097
+      ],
+      "size": [
+        340,
+        150
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "MAGI2MotionSlider"
+      },
+      "inputs": [
+        {
+          "localized_name": "text",
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "link": 6
+        },
+        {
+          "localized_name": "运动速度",
+          "name": "speed",
+          "type": "FLOAT",
+          "widget": {
+            "name": "speed"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "动作幅度",
+          "name": "amplitude",
+          "type": "FLOAT",
+          "widget": {
+            "name": "amplitude"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "镜头运动",
+          "name": "camera",
+          "type": "FLOAT",
+          "widget": {
+            "name": "camera"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "text",
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "widgets_values": [
+        0,
+        0,
+        0
+      ],
+      "widgets_values_named": {
+        "speed": 0,
+        "amplitude": 0,
+        "camera": 0
+      },
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 4,
+      "type": "WFMAGI2Sampler",
+      "pos": [
+        -910,
+        120
+      ],
+      "size": [
+        400,
+        840
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2Sampler"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 3
+        },
+        {
+          "label": "提示词",
+          "localized_name": "text",
+          "name": "text",
+          "type": "WFMAGI2_TEXT",
+          "link": 11
+        },
+        {
+          "label": "宽度",
+          "localized_name": "width",
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": null
+        },
+        {
+          "label": "高度",
+          "localized_name": "height",
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": null
+        },
+        {
+          "label": "时长（秒）",
+          "localized_name": "seconds",
+          "name": "seconds",
+          "type": "FLOAT",
+          "widget": {
+            "name": "seconds"
+          },
+          "link": 13
+        },
+        {
+          "label": "帧率",
+          "localized_name": "fps",
+          "name": "fps",
+          "type": "COMBO",
+          "widget": {
+            "name": "fps"
+          },
+          "link": null
+        },
+        {
+          "label": "采样步数",
+          "localized_name": "steps",
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": null
+        },
+        {
+          "label": "种子",
+          "localized_name": "seed",
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        },
+        {
+          "label": "首帧",
+          "localized_name": "first_frame",
+          "name": "first_frame",
+          "shape": 7,
+          "type": "WFMAGI2_FRAME",
+          "link": 7
+        },
+        {
+          "label": "参考编码",
+          "localized_name": "ref_latents",
+          "name": "ref_latents",
+          "shape": 7,
+          "type": "WFMAGI2_REF_LATENTS",
+          "link": 8
+        },
+        {
+          "label": "720p 分块",
+          "localized_name": "tile_720p",
+          "name": "tile_720p",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "tile_720p"
+          },
+          "link": null
+        },
+        {
+          "label": "预测中间一步",
+          "localized_name": "predict_one_step",
+          "name": "predict_one_step",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "predict_one_step"
+          },
+          "link": null
+        },
+        {
+          "label": "预测第 4、7 步",
+          "localized_name": "predict_steps_4_7",
+          "name": "predict_steps_4_7",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "predict_steps_4_7"
+          },
+          "link": null
+        },
+        {
+          "label": "自适应预测",
+          "localized_name": "adaptive_prediction",
+          "name": "adaptive_prediction",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "adaptive_prediction"
+          },
+          "link": null
+        },
+        {
+          "label": "Hourglass 合并",
+          "localized_name": "token_hourglass",
+          "name": "token_hourglass",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "token_hourglass"
+          },
+          "link": null
+        },
+        {
+          "label": "合并截止步",
+          "localized_name": "hourglass_end",
+          "name": "hourglass_end",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "hourglass_end"
+          },
+          "link": null
+        },
+        {
+          "label": "人像细节保护",
+          "localized_name": "portrait_hourglass",
+          "name": "portrait_hourglass",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "portrait_hourglass"
+          },
+          "link": null
+        },
+        {
+          "label": "分级合并",
+          "localized_name": "tiered_hourglass",
+          "name": "tiered_hourglass",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "tiered_hourglass"
+          },
+          "link": null
+        },
+        {
+          "label": "预测预设",
+          "localized_name": "prediction_preset",
+          "name": "prediction_preset",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "prediction_preset"
+          },
+          "link": null
+        },
+        {
+          "label": "采样器",
+          "localized_name": "sampler_name",
+          "name": "sampler_name",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "sampler_name"
+          },
+          "link": null
+        },
+        {
+          "label": "生成预设",
+          "localized_name": "generation_preset",
+          "name": "generation_preset",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "generation_preset"
+          },
+          "link": null
+        },
+        {
+          "label": "LiteCa 独立预测",
+          "localized_name": "liteca",
+          "name": "liteca",
+          "shape": 7,
+          "type": "LH_MAGI2_LITECA",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "label": "采样结果",
+          "localized_name": "samples",
+          "name": "samples",
+          "type": "WFMAGI2_SAMPLES",
+          "slot_index": 0,
+          "links": [
+            9
+          ]
+        }
+      ],
+      "title": "采样设置 · 预测交给独立节点",
+      "widgets_values": [
+        1280,
+        720,
+        8,
+        25,
+        6,
+        42,
+        "fixed",
+        false,
+        false,
+        false,
+        false,
+        false,
+        0,
+        false,
+        false,
+        "普通预测",
+        "Euler",
+        "手动"
+      ],
+      "widgets_values_named": {
+        "width": 1280,
+        "height": 720,
+        "seconds": 8,
+        "fps": 25,
+        "steps": 6,
+        "seed": 42,
+        "control_after_generate": "fixed",
+        "tile_720p": false,
+        "predict_one_step": false,
+        "predict_steps_4_7": false,
+        "adaptive_prediction": false,
+        "token_hourglass": false,
+        "hourglass_end": 0,
+        "portrait_hourglass": false,
+        "tiered_hourglass": false,
+        "prediction_preset": "普通预测",
+        "sampler_name": "Euler",
+        "generation_preset": "手动"
+      },
+      "color": "#2e4462",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 21,
+      "type": "LHMAGI2Director",
+      "pos": [
+        -430,
+        100
+      ],
+      "size": [
+        2390,
+        1740
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "aux_id": "zere111ai/ComfyUI-LHNodes",
+        "ver": "765a259d4c86396052ed92ef8acf59c02c9d9d50",
+        "Node name for S&R": "LHMAGI2Director"
+      },
+      "inputs": [
+        {
+          "localized_name": "project",
+          "name": "project",
+          "type": "LH_MAGI2_PROJECT",
+          "widget": {
+            "name": "project"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "素材",
+          "name": "素材",
+          "type": "WFMAGI2_MATERIALS",
+          "slot_index": 0,
+          "links": [
+            4,
+            5
+          ]
+        },
+        {
+          "localized_name": "提示词",
+          "name": "提示词",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            12
+          ]
+        },
+        {
+          "localized_name": "总时长（秒）",
+          "name": "总时长（秒）",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": [
+            13
+          ]
+        }
+      ],
+      "widgets_values": [
+        "{\"name\": \"雨后街道\", \"assets\": [], \"seconds\": 8, \"font\": 18, \"prompt\": \"8 秒横版，雨后的石板街。镜头贴近一辆蓝色自行车的前轮，车轮驶过浅水，水花映出橙色路灯。镜头沿车身抬升，跟随骑车的成年人穿过街口，最后拉远，露出暮色中的河岸。连续运镜，保留车铃声、轮胎声和风声，无字幕，无配乐。\"}"
+      ],
+      "widgets_values_named": {
+        "project": "{\"name\": \"雨后街道\", \"assets\": [], \"seconds\": 8, \"font\": 18, \"prompt\": \"8 秒横版，雨后的石板街。镜头贴近一辆蓝色自行车的前轮，车轮驶过浅水，水花映出橙色路灯。镜头沿车身抬升，跟随骑车的成年人穿过街口，最后拉远，露出暮色中的河岸。连续运镜，保留车铃声、轮胎声和风声，无字幕，无配乐。\"}"
+      },
+      "color": "#23413e",
+      "bgcolor": "#14242b"
+    },
+    {
+      "id": 5,
+      "type": "WFMAGI2Decode",
+      "pos": [
+        2110,
+        100
+      ],
+      "size": [
+        450,
+        180
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2Decode"
+      },
+      "inputs": [
+        {
+          "label": "采样结果",
+          "localized_name": "samples",
+          "name": "samples",
+          "type": "WFMAGI2_SAMPLES",
+          "link": 9
+        },
+        {
+          "label": "视频解码",
+          "localized_name": "video_decoder",
+          "name": "video_decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "video_decoder"
+          },
+          "link": null
+        },
+        {
+          "label": "声音模型",
+          "localized_name": "audio_decoder",
+          "name": "audio_decoder",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_decoder"
+          },
+          "link": null
+        },
+        {
+          "label": "解码块大小",
+          "localized_name": "tile_size",
+          "name": "tile_size",
+          "type": "INT",
+          "widget": {
+            "name": "tile_size"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "图像",
+          "localized_name": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": []
+        },
+        {
+          "label": "音频",
+          "localized_name": "audio",
+          "name": "audio",
+          "type": "AUDIO",
+          "slot_index": 1,
+          "links": []
+        },
+        {
+          "label": "帧率",
+          "localized_name": "fps",
+          "name": "fps",
+          "type": "FLOAT",
+          "slot_index": 2,
+          "links": []
+        },
+        {
+          "label": "视频",
+          "localized_name": "video",
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 3,
+          "links": [
+            10
+          ]
+        }
+      ],
+      "title": "视听解码",
+      "widgets_values": [
+        "turbo_vae",
+        "ear_vae.pyt",
+        256
+      ],
+      "widgets_values_named": {
+        "video_decoder": "turbo_vae",
+        "audio_decoder": "ear_vae.pyt",
+        "tile_size": 256
+      },
+      "color": "#544337",
+      "bgcolor": "#302a29"
+    },
+    {
+      "id": 7,
+      "type": "SaveVideo",
+      "pos": [
+        2110,
+        340
+      ],
+      "size": [
+        450,
+        130
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.50.0",
+        "Node name for S&R": "SaveVideo"
+      },
+      "inputs": [
+        {
+          "localized_name": "video",
+          "name": "video",
+          "type": "VIDEO",
+          "link": 10
+        },
+        {
+          "localized_name": "filename_prefix",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "format",
+          "name": "format",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "codec",
+          "name": "format.codec",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "encoding",
+          "name": "format.codec.encoding",
+          "shape": 7,
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "format.codec.encoding"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "codec",
+          "name": "codec",
+          "shape": 7,
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "video",
+          "name": "video",
+          "type": "VIDEO",
+          "slot_index": 0,
+          "links": []
+        }
+      ],
+      "title": "保存原片",
+      "widgets_values": [
+        "video/LH-MAGI2/Ludicrous6",
+        "mp4",
+        "h264",
+        "auto",
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "video/LH-MAGI2/Ludicrous6",
+        "format": "mp4",
+        "format.codec": "h264",
+        "format.codec.encoding": "auto",
+        "codec": "auto"
+      },
+      "color": "#544337",
+      "bgcolor": "#302a29"
+    },
+    {
+      "id": 24,
+      "type": "Note",
+      "pos": [
+        -910,
+        1010
+      ],
+      "size": [
+        400,
+        119
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "预设速查",
+      "widgets_values": [
+        "Ludicrous 1.0 · Euler 6 步。SAGE 首尾，SOL 中间实算步。关闭跨片缓存。\n权重放入 models/loras/mg2，必要时重新选择文件。"
+      ],
+      "widgets_values_named": {
+        "text": "Ludicrous 1.0 · Euler 6 步。SAGE 首尾，SOL 中间实算步。关闭跨片缓存。\n权重放入 models/loras/mg2，必要时重新选择文件。"
+      },
+      "color": "#354560",
+      "bgcolor": "#1b2a3d"
+    },
+    {
+      "id": 25,
+      "type": "Note",
+      "pos": [
+        -410,
+        1890
+      ],
+      "size": [
+        1530,
+        100
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "操作提示",
+      "widgets_values": [
+        "拖动时间条设定总时长，使用 @ 引用素材，或在素材详情里固定为参考。生成整条视频，分镜时间由提示词引导。\n基于 WorkFisher 的 WF-MAGI2 v4.1.0。需要 LHNodes 与 MAGI2 目录的配套补丁。"
+      ],
+      "widgets_values_named": {
+        "text": "拖动时间条设定总时长，使用 @ 引用素材，或在素材详情里固定为参考。生成整条视频，分镜时间由提示词引导。\n基于 WorkFisher 的 WF-MAGI2 v4.1.0。需要 LHNodes 与 MAGI2 目录的配套补丁。"
+      },
+      "color": "#25495b",
+      "bgcolor": "#192c39"
+    },
+    {
+      "id": 26,
+      "type": "LHMAGI2LiteCa",
+      "pos": [
+        -1300,
+        1330
+      ],
+      "size": [
+        420,
+        470
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {
+        "aux_id": "zere111ai/ComfyUI-LHNodes",
+        "ver": "a0b1152f8fbf3482f51a9dffd3dbd7c0b7e582a4",
+        "Node name for S&R": "LHMAGI2LiteCa"
+      },
+      "inputs": [
+        {
+          "localized_name": "预测模式",
+          "name": "mode",
+          "type": "COMBO",
+          "widget": {
+            "name": "mode"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "开始比例",
+          "name": "start",
+          "type": "FLOAT",
+          "widget": {
+            "name": "start"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "结束比例",
+          "name": "end",
+          "type": "FLOAT",
+          "widget": {
+            "name": "end"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "候选预测步",
+          "name": "candidates",
+          "type": "STRING",
+          "widget": {
+            "name": "candidates"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "强制完整步",
+          "name": "anchors",
+          "type": "STRING",
+          "widget": {
+            "name": "anchors"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "最多预测步数",
+          "name": "limit",
+          "type": "INT",
+          "widget": {
+            "name": "limit"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "相隔完整步数",
+          "name": "gap",
+          "type": "INT",
+          "widget": {
+            "name": "gap"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "外推强度",
+          "name": "strength",
+          "type": "FLOAT",
+          "widget": {
+            "name": "strength"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "自适应 · 视频阈值",
+          "name": "video_limit",
+          "type": "FLOAT",
+          "widget": {
+            "name": "video_limit"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "自适应 · 音频阈值",
+          "name": "audio_limit",
+          "type": "FLOAT",
+          "widget": {
+            "name": "audio_limit"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "TTC 式速度校正",
+          "name": "correct",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "correct"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "校正 · 正则强度",
+          "name": "ridge",
+          "type": "FLOAT",
+          "widget": {
+            "name": "ridge"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "校正 · 新值权重",
+          "name": "ema",
+          "type": "FLOAT",
+          "widget": {
+            "name": "ema"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "校正 · 误差保护",
+          "name": "error_limit",
+          "type": "FLOAT",
+          "widget": {
+            "name": "error_limit"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "LiteCa",
+          "name": "LiteCa",
+          "type": "LH_MAGI2_LITECA",
+          "slot_index": 0,
+          "links": [
+            14
+          ]
+        }
+      ],
+      "widgets_values": [
+        "固定",
+        0.15,
+        0.85,
+        "4",
+        "",
+        1,
+        1,
+        0.5,
+        0.3,
+        0.45,
+        true,
+        0.1,
+        0.5,
+        0.0
+      ],
+      "widgets_values_named": {
+        "mode": "固定",
+        "start": 0.15,
+        "end": 0.85,
+        "candidates": "4",
+        "anchors": "",
+        "limit": 1,
+        "gap": 1,
+        "strength": 0.5,
+        "video_limit": 0.3,
+        "audio_limit": 0.45,
+        "correct": true,
+        "ridge": 0.1,
+        "ema": 0.5,
+        "error_limit": 0.0
+      },
+      "color": "#244d48",
+      "bgcolor": "#193333",
+      "title": "LH · MAGI-2 LiteCa 预测"
+    },
+    {
+      "id": 27,
+      "type": "Note",
+      "pos": [
+        -850,
+        1330
+      ],
+      "size": [
+        340,
+        470
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "LiteCa · 使用说明",
+      "widgets_values": [
+        "LiteCa 单步预测\n\n默认固定预测第 4 步，保留 5 次完整计算。关闭 LiteCa 可对照 6 步实算。\n\n3/5/7 预设用于 10 步。\n\n少于 12,288 个 token 时会回退到原生注意力。\n\nLudicrous Preview 仅限非商业使用。"
+      ],
+      "widgets_values_named": {
+        "text": "LiteCa 单步预测\n\n默认固定预测第 4 步，保留 5 次完整计算。关闭 LiteCa 可对照 6 步实算。\n\n3/5/7 预设用于 10 步。\n\n少于 12,288 个 token 时会回退到原生注意力。\n\nLudicrous Preview 仅限非商业使用。"
+      },
+      "color": "#244d48",
+      "bgcolor": "#193333"
+    },
+    {
+      "id": 28,
+      "type": "WFMAGI2SageAttention",
+      "pos": [
+        -1300,
+        420
+      ],
+      "size": [
+        340,
+        112
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2SageAttention"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 15
+        },
+        {
+          "label": "加速",
+          "localized_name": "enabled",
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enabled"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "SAGE",
+      "widgets_values": [
+        true
+      ],
+      "widgets_values_named": {
+        "enabled": true
+      },
+      "color": "#25514f",
+      "bgcolor": "#1c3035"
+    },
+    {
+      "id": 20,
+      "type": "WFMAGI2SOLAttention",
+      "pos": [
+        -1300,
+        571
+      ],
+      "size": [
+        340,
+        112
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "aux_id": null,
+        "ver": "unknown",
+        "Node name for S&R": "WFMAGI2SOLAttention"
+      },
+      "inputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "link": 16
+        },
+        {
+          "label": "加速",
+          "localized_name": "enabled",
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enabled"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "模型",
+          "localized_name": "model",
+          "name": "model",
+          "type": "WFMAGI2_MODEL",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        }
+      ],
+      "title": "SOL",
+      "widgets_values": [
+        true
+      ],
+      "widgets_values_named": {
+        "enabled": true
+      },
+      "color": "#4b426a",
+      "bgcolor": "#29273d"
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      19,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      3,
+      20,
+      0,
+      4,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      6,
+      3,
+      0,
+      23,
+      0,
+      "WFMAGI2_TEXT"
+    ],
+    [
+      9,
+      4,
+      0,
+      5,
+      0,
+      "WFMAGI2_SAMPLES"
+    ],
+    [
+      11,
+      23,
+      0,
+      4,
+      1,
+      "WFMAGI2_TEXT"
+    ],
+    [
+      4,
+      21,
+      0,
+      3,
+      2,
+      "WFMAGI2_MATERIALS"
+    ],
+    [
+      5,
+      21,
+      0,
+      22,
+      2,
+      "WFMAGI2_MATERIALS"
+    ],
+    [
+      7,
+      22,
+      1,
+      4,
+      8,
+      "WFMAGI2_FRAME"
+    ],
+    [
+      8,
+      22,
+      0,
+      4,
+      9,
+      "WFMAGI2_REF_LATENTS"
+    ],
+    [
+      12,
+      21,
+      1,
+      3,
+      1,
+      "STRING"
+    ],
+    [
+      13,
+      21,
+      2,
+      4,
+      4,
+      "FLOAT"
+    ],
+    [
+      14,
+      26,
+      0,
+      4,
+      21,
+      "LH_MAGI2_LITECA"
+    ],
+    [
+      10,
+      5,
+      3,
+      7,
+      0,
+      "VIDEO"
+    ],
+    [
+      15,
+      19,
+      0,
+      28,
+      0,
+      "WFMAGI2_MODEL"
+    ],
+    [
+      16,
+      28,
+      0,
+      20,
+      0,
+      "WFMAGI2_MODEL"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "01    模型与生成设置",
+      "bounding": [
+        -1320,
+        20,
+        836,
+        1850
+      ],
+      "color": "#486992",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "02    MAGI-2 导演台",
+      "bounding": [
+        -460,
+        10,
+        2470,
+        1990
+      ],
+      "color": "#317867",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "03    视频输出",
+      "bounding": [
+        2080,
+        0,
+        506,
+        1118
+      ],
+      "color": "#916744",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.6,
+      "offset": [
+        1480,
+        145
+      ]
+    }
+  },
+  "version": 0.4
+}

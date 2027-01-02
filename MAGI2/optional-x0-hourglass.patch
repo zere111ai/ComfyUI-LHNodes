@@ -1,0 +1,47 @@
+diff --git a/backend/hourglass.py b/backend/hourglass.py
+index e6284085a09ec16a4295f83c3b806fe8a6420a75..8c7a648f7bace98385afd81ae0961c14f4bbae27 100644
+--- a/backend/hourglass.py
++++ b/backend/hourglass.py
+@@ -158,6 +158,17 @@ class TieredHourglass(PortraitHourglass):
+         self.quads = min(len(self.cells), round(h*w * 0.45 / 4))
+         self.pairs = min(len(self.cells) - self.quads, round(h*w * 0.40 / 4))
+ 
++    def observe_motion(self, video, velocity, sigma):
++        clean = video[:, self.first:] - sigma * velocity[:, self.first:]
++        if clean.shape[1] < 2:
++            return
++        change = clean.diff(dim=1).abs().mean(0)
++        change = torch.nn.functional.avg_pool2d(change, 2).flatten(1)
++        motion = change.new_zeros((len(change)+1, change.shape[1]))
++        motion[1:] = change
++        motion[:-1] = torch.maximum(motion[:-1], change)
++        self.motion = motion / motion.amax().clamp_min(1e-6)
++
+     def select(self, hidden):
+         t, h, w = self.seq.grid
+         device = hidden.device
+@@ -172,9 +183,7 @@ class TieredHourglass(PortraitHourglass):
+         vertical = ((a-c).square().sum(-1) + (b-d).square().sum(-1)).amax(-1)
+         risk = horizontal + vertical
+         if frames > 1:
+-            motion = features.diff(dim=0).square().sum(-1).amax(-1)[:, cells].amax(-1)
+-            risk[1:] += 0.2 * motion
+-            risk[:-1] += 0.2 * motion
++            risk = risk.lerp(self.motion * 16.0, 0.2)
+             smooth = torch.nn.functional.avg_pool1d(risk.T[None], 3, 1, 1, count_include_pad=False)
+             risk = risk.lerp(smooth[0].T, 0.3)
+         risk += risk.mean(1, keepdim=True) * self.center.to(device)
+diff --git a/backend/sampler.py b/backend/sampler.py
+index 53278434a907e749eb1a43c5fcaec9dd981c196a..4803ae6ed2767968fe65c497f54e850d6dd18152 100644
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -231,6 +231,9 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                 if adaptive_prediction and 2 <= i < steps - 3 and i - last_skip >= 2 and skipped < 2:
+                     prev_v, prev_u = v.clone(), u.clone()
+                 v, u = seq.forward(middle if 0 < i < hourglass_end else model, video, times, audio, float(at[i]))
++                if tiered_hourglass and i + 1 < hourglass_end:
++                    merge.observe_motion(video, v, vt[i])
++                    log.info("X0 motion map from step %d", i+1)
+                 if predictor:
+                     predictor.observe(i, v, u)
+                 if i + 2 in predict_at:

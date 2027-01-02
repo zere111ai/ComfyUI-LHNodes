@@ -1,0 +1,186 @@
+diff --git a/backend/auto_accel.py b/backend/auto_accel.py
+index 39f4b22b1bc5a5633d5dc480f86d07e998b63aa9..733c11fe93ad30ef368e604d4d15669a815afae3 100644
+--- a/backend/auto_accel.py
++++ b/backend/auto_accel.py
+@@ -85,7 +85,8 @@ def clip_options(swap, device, grid, tokens, steps, first_frame, retained, *,
+                      and swap.prefetch and not retained else "standard")
+     elif retained and expert_io != "standard":
+         raise ValueError("MAGI-2: turn off keep_cache for explicit NVMe streaming.")
+-    if retained or swap.dmd2 is not None:
++    linked_lora = attention_mode == "nodes" and swap.dmd2 is not None and swap.dmd2.supports_linked_attention
++    if retained or (swap.dmd2 is not None and not linked_lora):
+         if attention_mode not in ("nodes", "native"):
+             raise ValueError("MAGI-2: explicit experimental attention requires keep_cache off and no LoRA.")
+         log.info("[WF-MAGI2] native attention: retained weight session or DMD2 LoRA")
+diff --git a/backend/dmd2.py b/backend/dmd2.py
+index b594d7a4bc3788bd508a7789485d38d81c4daec7..104dedcc05635d2f73268187e4860f125a1ca9b8 100644
+--- a/backend/dmd2.py
++++ b/backend/dmd2.py
+@@ -1,4 +1,4 @@
+-"""MAGI-2 DMD2 deltas in unrotated activation space. No edits to model weights."""
++"""MAGI-2 DMD2 and Ludicrous deltas in unrotated activation space. No edits to model weights."""
+ from __future__ import annotations
+ 
+ import logging
+@@ -21,17 +21,22 @@ class DMD2:
+         cfg = config().arch_config
+         with safe_open(str(path), framework="pt", device="cpu") as f:
+             info = f.metadata() or {}
+-            if info.get("model") != "magi2" or not info.get("method", "").startswith("dmd2"):
++            ludicrous = Path(path).name.lower().startswith("magi2_ludicrous_preview_")
++            self.supports_linked_attention = ludicrous
++            if ludicrous:
++                if (info.get("lora_rank"), info.get("lora_alpha"), info.get("scale")) != ("128", "32", "0.25"):
++                    raise ValueError("Unexpected MAGI-2 Ludicrous Preview metadata")
++            elif info.get("model") != "magi2" or not info.get("method", "").startswith("dmd2"):
+                 raise ValueError("Select a MAGI-2 DMD2 adapter with rank and alpha metadata")
+             rank = int(info["lora_rank"])
+             if not 1 <= rank <= 256:
+                 raise ValueError("Unsupported MAGI-2 LoRA rank")
+             self.scale = float(strength) * float(info["lora_alpha"]) / rank
+             if not isfinite(self.scale) or self.scale <= 0:
+-                raise ValueError("Invalid DMD2 strength or alpha")
++                raise ValueError("Invalid MAGI-2 LoRA strength or alpha")
+             available = set(f.keys())
+             # The v3 edge-stripped release omits all four projections at both ends.
+-            stripped = info.get("dampen_variant") == "strip_all_L0_1_38_39"
++            stripped = ludicrous or info.get("dampen_variant") == "strip_all_L0_1_38_39"
+             for i in range(cfg.num_layers):
+                 if stripped and i in (0, 1, 38, 39):
+                     self.layers.append({})
+@@ -40,29 +45,38 @@ class DMD2:
+                     layer = m.TransformerLayer(cfg, i)
+                 mlp = "mlp.shared_" if i in cfg.moe_config.moe_layers else "mlp."
+                 pairs = {}
+-                for name in ("attention.linear_qkv", "attention.linear_proj",
+-                             mlp + "gate_up_proj", mlp + "down_proj"):
++                names = ("attention.linear_qkv", "attention.linear_proj",
++                         mlp + "gate_up_proj", mlp + "down_proj")
++                if ludicrous:
++                    names += ("mlp.split_linear", "mlp.merge_linear",
++                              "mlp.modality_gate_up_proj", "mlp.modality_down_proj")
++                for name in names:
+                     projection = layer.get_submodule(name)
+                     prefix = f"block.layers.{i}.{name}"
+-                    group = (projection.num_modality,) if projection.num_modality > 1 else ()
++                    group = (projection.num_modality,) if ludicrous or projection.num_modality > 1 else ()
+                     values = []
+                     for suffix, dims in (("A", (rank, projection.in_features)),
+                                          ("B", (projection.out_features, rank))):
+                         key = prefix + ".lora_" + suffix
++                        if ludicrous:
++                            key += ".weight"
+                         if key not in available:
+-                            raise ValueError("Missing DMD2 weight " + key)
++                            raise ValueError("Missing MAGI-2 LoRA weight " + key)
+                         available.remove(key)
+                         view = f.get_slice(key)
+                         if tuple(view.get_shape()) != group + dims or view.get_dtype() != "BF16":
+-                            raise ValueError("Incompatible DMD2 tensor " + key)
+-                        values.append(f.get_tensor(key))
++                            raise ValueError("Incompatible MAGI-2 LoRA tensor " + key)
++                        tensor = f.get_tensor(key)
++                        if ludicrous and projection.num_modality == 1:
++                            tensor = tensor.squeeze(0)
++                        values.append(tensor)
+                     pairs[name] = tuple(values)
+                 self.layers.append(pairs)
+             if available:
+-                raise ValueError("Unexpected DMD2 tensor " + min(available))
++                raise ValueError("Unexpected MAGI-2 LoRA tensor " + min(available))
+         self.total = sum(map(len, self.layers))
+         self.active_layers = sum(bool(layer) for layer in self.layers)
+-        log.info("MAGI-2 DMD2 %s, %d projections, rank %d, scale %g",
++        log.info("MAGI-2 LoRA %s, %d projections, rank %d, scale %g",
+                  Path(path).name, self.total, rank, self.scale)
+ 
+     def bind(self, layer, index, device):
+@@ -93,7 +107,7 @@ class _Delta:
+             if self.key not in seen:
+                 seen.add(self.key)
+                 if len(seen) == self.bank.total:
+-                    log.info("MAGI-2 DMD2 applied %d/%d projections across %d layers",
++                    log.info("MAGI-2 LoRA applied %d/%d projections across %d layers",
+                              len(seen), self.bank.total, self.bank.active_layers)
+             self.bank = None
+ 
+diff --git a/backend/stream.py b/backend/stream.py
+index e385def81bb325c826f31229f630c2cce0617aa9..c97c0fa4835d0e499413a78f6451d78ceb74e587 100644
+--- a/backend/stream.py
++++ b/backend/stream.py
+@@ -83,11 +83,13 @@ class Projector(torch.nn.Module):
+         weight = self.weight_for(0, x.device)
+         out = x.new_empty(len(x), self.out_features)
+         need_rotate = self.matrix.rotated and not rotated
+-        if not need_rotate and not isinstance(weight, ada_fp8.Dense):
++        if self.dmd2 is None and not need_rotate and not isinstance(weight, ada_fp8.Dense):
+             torch.mm(x, weight.T, out=out)
+             return out
+         for src, dst in zip(x.split(step), out.split(step)):
+             ada_fp8.linear(rotate(src) if need_rotate else src, weight, dst)
++            if self.dmd2 is not None:
++                self.dmd2.add_(dst, src, 0)
+         return out
+ 
+ 
+diff --git a/nodes.py b/nodes.py
+index e9576b8f8335ee2051d3577fd4c3a86a5ff58310..fcf4391895cd21b4298c4e63d0aff1a32f43c67e 100644
+--- a/nodes.py
++++ b/nodes.py
+@@ -593,13 +593,13 @@ class MAGI2DMD2LoRA:
+     RETURN_TYPES = ("WFMAGI2_MODEL",)
+     RETURN_NAMES = ("model",)
+     FUNCTION = "load"
+-    DESCRIPTION = "MAGI-2 DMD2 only. 1.0 applies the adapter, 0 bypasses it. The local DMD2 workflows use 4 or 6 steps."
++    DESCRIPTION = "MAGI-2 DMD2 或 Ludicrous Preview。强度 1.0，设为 0 旁路。Ludicrous 推荐手动 Euler 6 步。"
+ 
+     @staticmethod
+     def names():
+         import folder_paths
+         return [n for n in folder_paths.get_filename_list("loras")
+-                if Path(n).name.lower().startswith("magi2_dmd2_") and n.lower().endswith(".safetensors")]
++                if Path(n).name.lower().startswith(("magi2_dmd2_", "magi2_ludicrous_preview_")) and n.lower().endswith(".safetensors")]
+ 
+     @classmethod
+     def INPUT_TYPES(cls):
+@@ -613,7 +613,7 @@ class MAGI2DMD2LoRA:
+     def _file(cls, name):
+         import folder_paths
+         if name not in cls.names():
+-            raise ValueError("Select a MAGI-2 DMD2 .safetensors file under models/loras")
++            raise ValueError("Select a MAGI-2 DMD2 or Ludicrous Preview .safetensors file under models/loras")
+         return Path(folder_paths.get_full_path_or_raise("loras", name))
+ 
+     @classmethod
+@@ -634,7 +634,7 @@ class MAGI2DMD2LoRA:
+             return (model,)
+         root, swap, files, *session = model
+         if swap.dmd2 is not None:
+-            raise ValueError("Connect only one DMD2 adapter at a time")
++            raise ValueError("Connect only one MAGI-2 adapter at a time")
+         adapter = DMD2(self._file(lora_name), strength)
+         return ((root, replace(swap, dmd2=adapter), files, *session),)
+ 
+@@ -709,7 +709,7 @@ _REGISTRY = [
+     (MAGI2ModelLoader, "模型加载", "生成"),
+     (MAGI2SageAttention, "SAGE", "加速"),
+     (MAGI2SOLAttention, "SOL", "加速"),
+-    (MAGI2DMD2LoRA, "DMD2 LoRA", "高级设置"),
++    (MAGI2DMD2LoRA, "DMD2 / Ludicrous LoRA", "高级设置"),
+     (MAGI2StagedSampler, "高级采样器", "高级设置"),
+     (MAGI2TextEncode, "提示词编码", "生成"),
+     (MAGI2ReferenceInputs, "素材输入", "素材"),
+diff --git a/web/controls.js b/web/controls.js
+index 4e62c206d0b138817da381d999de8e1eef689d84..83b134180a898945d8c796fd65f8cc1a0c7af250 100644
+--- a/web/controls.js
++++ b/web/controls.js
+@@ -22,7 +22,8 @@ function graphProfile(node) {
+         const id=idOf(prev);
+         if (id===sage && enabled(prev)) useSage=true;
+         if (id===sol && enabled(prev)) useSol=true;
+-        if (id==="WFMAGI2DMD2LoRA" && ![2,4].includes(prev.mode)) reason="LoRA 使用常规注意力";
++        if (id==="WFMAGI2DMD2LoRA" && ![2,4].includes(prev.mode) && value(prev,"strength") > 0
++            && !/(^|[\\/])magi2_ludicrous_preview_/i.test(value(prev,"lora_name"))) reason="DMD2 使用常规注意力";
+         if (id==="WFMAGI2ModelLoader" && value(prev,"keep_cache")) reason="跨片缓存使用常规注意力";
+         prev=source(prev,"model");
+     }

@@ -2,6 +2,10 @@
 
 [返回项目首页](README_CN.md) · [English](CHANGELOG.md)
 
+## MAGI-2 · Ludicrous Preview
+
+新增 [6 步示例](example_workflows/LH-MAGI2-Director-v2.1-Ludicrous-6step-SAGE-SOL.json)，支持 Ludicrous LoRA、SAGE、SOL 和可选的 LiteCa 第 4 步预测。已有 v2.1 用户需要应用 [WF-MAGI2 增量补丁](MAGI2/README.md)。另附独立的实验性 x₀ 运动保护补丁。
+
 ## 2026-12-27 — 跨工作流复用角色与素材
 
 **全局素材库**：把角色、场景、参考视频、声音等素材连同 @别名、描述、裁剪范围和参考设定一起保存。在另一个导演台输入 `@` 即可选用。支持按分类、媒体类型、分组和收藏筛选，搜索标签、预览、批量导入。重名时先确认新别名，不覆盖已有角色。

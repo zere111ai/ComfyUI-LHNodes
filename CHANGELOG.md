@@ -2,6 +2,10 @@
 
 [Project overview](README.md) · [简体中文](CHANGELOG_CN.md)
 
+## MAGI-2 · Ludicrous Preview
+
+Added a [6-step workflow](example_workflows/LH-MAGI2-Director-v2.1-Ludicrous-6step-SAGE-SOL.json) with Ludicrous LoRA, SAGE, SOL and optional LiteCa prediction on step 4. Existing v2.1 installations need the [WF-MAGI2 upgrade patch](MAGI2/README.md). The experimental x₀ motion protection patch is separate.
+
 ## 2026-12-27 — Reuse characters across H3 workflows
 
 **Global library.** Save a reference with its media, alias, description, crop and reference settings. Browse thumbnails by category, media type, group or favorite, search tags and add multiple assets at once. Type `@` in a Shot field to bring a library item directly into the current project. A name conflict prompts for confirmation before a new alias is assigned.
