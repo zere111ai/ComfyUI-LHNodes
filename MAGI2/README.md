@@ -1,11 +1,45 @@
-# LH MAGI-2 · 三档视频工作流 v1.0
+# LH MAGI-2 · 导演台 v2.1
 
-[下载工作流](../example_workflows/LH-MAGI2-v1.0.json) · [WF-MAGI2 v4.1.0](https://github.com/Work-Fisher/WF-MAGI2/releases/tag/v4.1.0) · [模型部署指南](https://github.com/Work-Fisher/WF-MAGI2/blob/v4.1.0/docs/install.md)
+[下载导演台 v2.1](../example_workflows/LH-MAGI2-Director-v2.1.json) · [旧版 v1.0](../example_workflows/LH-MAGI2-v1.0.json) · [WF-MAGI2 v4.1.0](https://github.com/Work-Fisher/WF-MAGI2/releases/tag/v4.1.0) · [模型部署指南](https://github.com/Work-Fisher/WF-MAGI2/blob/v4.1.0/docs/install.md)
 
 > 基于 MAGI-2 的非官方修改，免费供非商业使用。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved.
 > 本目录中的 MAGI 相关材料适用 [MAGI Model Community License Agreement v1.0](LICENSE) 和 [NOTICE](NOTICE)。请遵守附录 1、第三节商业授权要求、第四节分发要求和第五节第 2 款模型训练限制。商业使用须事先取得单独书面授权。请勿用相关材料或输出训练或改进其他模型，例外以协议原文为准。
 
+## 导演台与独立预测节点
+
+左侧加载模型、设置采样并选择「LH · MAGI-2 LiteCa 预测」，中间编辑整条视频，右侧解码保存。示例使用 960 × 544、25 fps、10 秒、Euler 10 步、种子 42，关闭 Hourglass。示例不带私人素材，可直接文生视频。
+
+- 拖动时间线设定单次生成总时长（0.1–30 秒）。分镜描述写在同一个提示词框。参考轨道显示整片参与的素材，不控制出场时间。
+- 从右侧导入图片、视频或音频，或打开 H3 共用的全局素材库。仅入库的素材不会发送。双击插入 `@别名`、点「加入参考」或设置首帧。项目 JSON 记录本机素材路径，不打包原文件。
+- 可搭配一张首帧和多张参考图。四宫格的左上为首帧，其余三格为参考。参考图最多 50 张，视频和独立音频各最多 10 段，每段 2–30 秒，每类合计不超过 60 秒。实际可用数量受内存和显存限制。
+
+保持采样器「手动」10 步。连接独立节点后，预测由它接管，断开则恢复采样器的原预测控件。SAGE 和 SOL 显示总步数计划，采样结束可看实际预测步及按层统计的注意力调用。
+
+| 独立节点模式 | 10 步时的行为 |
+| --- | --- |
+| 极速 3/5/7（示例默认） | 预测第 3、5、7 步，7 次完整计算。保留 TTC 式校正，关闭误差保护。 |
+| 保护 3/5/7 | 同一组候选步。完整步回测时任一模态相对误差超过 0.50，下一步强制完整计算。 |
+| 关闭 | 全部实算，适合同种子对照。 |
+| 固定 / 自适应 | 解锁参数。固定按区间、候选步和间隔调度，自适应另需音视频变化均低于各自阈值。 |
+
+步号从 1 开始。预测步保留采样更新，使用前两次完整计算的速度外推。TTC 式校正用后续完整步分别拟合音视频系数，未使用 H3 K3 内部低秩特征缓存。
+
+### 同种子对照
+
+RTX 5090、INT4、Euler 10 步、25 fps、10 秒，按日志逐步求和，不含编码、解码和保存。两组保护版都在第 5 步恢复完整计算。
+
+| 场景 | 基准 | 保护 | 极速 | 极速节省 |
+| --- | ---: | ---: | ---: | ---: |
+| 慢动作，544 × 960 | 778.1 s | 635.9 s | 558.1 s | 28.27% |
+| 对白，960 × 544 | 827.9 s | 671.7 s | 601.4 s | 27.36% |
+
+快速运动可能发虚，对白口型、眨眼和声音可能变化。建议先对照检查，必要时改用保护或关闭。速度受硬件、素材和读盘影响。
+
 ## 安装
+
+先安装或更新 ComfyUI-LHNodes。仅更新 LHNodes 不会自动修改 WF-MAGI2。**全新安装与旧版升级二选一。**
+
+### 全新安装
 
 已有 WF-MAGI2 v4.1.0 及模型的用户只需安装增量补丁和动态调节节点。补丁以 Work-Fisher 的 d9bd40f 为基线。先备份本机修改，关闭 ComfyUI。在 ComfyUI 根目录运行以下 PowerShell 命令，检查通过才应用。需要 Git。
 
@@ -22,17 +56,21 @@ if ($LASTEXITCODE -eq 0) {
 
 已有动态调节节点时保留一份即可。若检查失败，请确认版本和文件夹名，已安装的补丁无需重复应用。恢复原版可在同一目录运行 `git apply -R --directory=custom_nodes/WF-MAGI2 custom_nodes/ComfyUI-LHNodes/MAGI2/wf-magi2-v4.1.0.patch`。本包不包含 MAGI-2 基础模型，不自动下载。
 
-重启 ComfyUI，强制刷新网页，拖入工作流。从「视频采样」底部选择「生成预设」。示例默认 544 × 720、10 秒、25 fps、种子 42。可直接文生视频。单图默认锁定首帧，点「改作参考」可自由构图。四宫格模式取左上为首帧，另三格作参考。动态调节的速度、幅度、镜头运动初始均为零。
+### 从 LH v1.0 升级
 
-### 已安装首版的用户
-
-若切到「手动」后步数、预测或 Hourglass 仍无法编辑，更新 LHNodes 后，在 ComfyUI 根目录执行一次以下命令，再按 Ctrl+F5 强制刷新。此修复只更新 web/wf_magi2.js，保留现有工作流。新版完整补丁已包含修复，新装无需执行。
+已安装上版 LH 完整补丁时，在 ComfyUI 根目录执行以下命令。若仍在使用手动模式无法解锁的最早版本，先检查并应用同目录的 `manual-preset-fix.patch`。已应用手动模式修复的用户跳过该修复。
 
 ~~~powershell
-git apply --directory=custom_nodes/WF-MAGI2 custom_nodes/ComfyUI-LHNodes/MAGI2/manual-preset-fix.patch
+$patch = "custom_nodes/ComfyUI-LHNodes/MAGI2/upgrade-v1-to-v2.1.patch"
+git apply --directory=custom_nodes/WF-MAGI2 --check $patch
+if ($LASTEXITCODE -eq 0) {
+    git apply --directory=custom_nodes/WF-MAGI2 $patch
+}
 ~~~
 
-## 如何选
+两种安装方式都需要重启 ComfyUI，按 Ctrl+F5 刷新，再导入 v2.1 工作流。若采样器没有「LiteCa 独立预测」接口，请检查补丁是否应用到了当前运行的 WF-MAGI2 目录。
+
+## 旧版 v1.0 与断开独立节点时的采样器预设
 
 | 生成预设 | 步数 | LiteCa 类跨步预测 | 建议场景 |
 | --- | ---: | --- | --- |
@@ -42,7 +80,7 @@ git apply --directory=custom_nodes/WF-MAGI2 custom_nodes/ComfyUI-LHNodes/MAGI2/m
 
 三档均使用 Euler，关闭 Hourglass。手动模式保留旧工作流设置，可独立调整采样和加速选项。需要基准时选手动，关闭三个预测开关和 Hourglass。选择固定预测时不会检查阈值。
 
-## 测速和画质
+## 旧版测速和画质
 
 LiteCa 的跨步预测思路已成功迁移到 MAGI-2。此实现分别缓存音视频速度，用前两次输出做阻尼外推，保留当前采样更新。自动模式保留最初三步和最后两步，两次预测间至少完整计算两步。两种变化量均低于阈值才触发。
 
@@ -59,4 +97,4 @@ LiteCa 的跨步预测思路已成功迁移到 MAGI-2。此实现分别缓存音
 
 ## 修改范围
 
-补丁修改 WF-MAGI2 的 nodes.py、backend/sampler.py、backend/stream.py、backend/clip_attention.py、backend/materials.py、web/materials.js 和 web/wf_magi2.js，新增 backend/hourglass.py。另附独立的 magi2_motion_slider 节点及运动方向文件。手动模式保留实验性 UniPC2，依赖支持自定义 flow sigmas 的 diffusers，三档预设均不需要它。
+补丁修改 WF-MAGI2 的 nodes.py、backend/sampler.py、backend/stream.py、backend/clip_attention.py、backend/materials.py、web/materials.js、web/controls.js 和 web/wf_magi2.js，新增 backend/hourglass.py 和 backend/liteca.py。另附独立的 magi2_motion_slider 节点及运动方向文件。手动模式保留实验性 UniPC2，依赖支持自定义 flow sigmas 的 diffusers，三档预设均不需要它。

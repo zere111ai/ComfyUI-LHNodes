@@ -32,6 +32,8 @@ from .lh_video_cutter import (
     NODE_CLASS_MAPPINGS as LH_VIDEO_CUTTER_NODE_CLASS_MAPPINGS,
     NODE_DISPLAY_NAME_MAPPINGS as LH_VIDEO_CUTTER_NODE_DISPLAY_NAME_MAPPINGS,
 )
+from .lh_magi2_director import LHMAGI2Director
+from .lh_magi2_liteca import LHMAGI2LiteCa
 from .lh_minimax_h3_director import (
     NODE_CLASS_MAPPINGS as LH_MINIMAX_H3_DIRECTOR_NODE_CLASS_MAPPINGS,
     NODE_DISPLAY_NAME_MAPPINGS as LH_MINIMAX_H3_DIRECTOR_NODE_DISPLAY_NAME_MAPPINGS,
@@ -46,6 +48,8 @@ from .gnm_studio import GNMStudio
 from .gnm_headcut import GNMHeadCut
 
 NODE_CLASS_MAPPINGS = {
+    "LHMAGI2Director": LHMAGI2Director,
+    "LHMAGI2LiteCa": LHMAGI2LiteCa,
     "GNMStudio512": GNMStudio,
     "LHGNMHeadCut": GNMHeadCut,
     **REPAIR_NODE_CLASS_MAPPINGS,
@@ -63,6 +67,8 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "LHMAGI2Director": "LH · MAGI-2 导演台",
+    "LHMAGI2LiteCa": "LH · MAGI-2 LiteCa 预测",
     "LHGNMHeadCut": "GNM · 双轮廓遮罩合成",
     "GNMStudio512": "GNM Studio · Face Motion 512p",
     **REPAIR_NODE_DISPLAY_NAME_MAPPINGS,

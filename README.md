@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Example workflows](example_workflows/) · [H3 Director guide](MINIMAX_H3_DIRECTOR.md) · [Changelog](CHANGELOG.md)
 
-**[MAGI-2 workflow and setup (中文)](MAGI2/README.md)** · [Workflow JSON](example_workflows/LH-MAGI2-v1.0.json) · Three Euler presets with LiteCa-style prediction. Experimental Hourglass merging is off by default.
+**[MAGI-2 Director v2.1](example_workflows/LH-MAGI2-Director-v2.1.json)** · [Setup and upgrade](MAGI2/README.md) · A single timeline, shared media library and separate LiteCa-style prediction node. The 10-step Euler example predicts steps 3, 5 and 7 with per-stream velocity correction. Two RTX 5090 tests saved 27–28% of sampling time.
 
 > The unofficial MAGI-2 modification is for non-commercial use. Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved. The [full MAGI agreement](MAGI2/LICENSE) and [NOTICE](MAGI2/NOTICE) apply to MAGI materials, including Annex 1, prior written commercial authorization, redistribution conditions in Section IV and model training restrictions in Section V.2.
 

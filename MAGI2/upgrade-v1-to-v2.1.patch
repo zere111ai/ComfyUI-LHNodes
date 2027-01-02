@@ -1,0 +1,325 @@
+diff --git a/backend/liteca.py b/backend/liteca.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6687d095ed9f7af9f26689c1be6a6f93704c916a
+--- /dev/null
++++ b/backend/liteca.py
+@@ -0,0 +1,79 @@
++"""Clip-local first-order forecasts on MAGI-2's two shifted time grids."""
++import logging
++
++import torch
++
++log = logging.getLogger(__name__)
++
++
++class VelocityForecast:
++    def __init__(self, options, steps, video_times, audio_times, pinned):
++        self.options = options
++        self.times = (video_times, audio_times)
++        self.pinned = int(pinned)
++        self.weights = [options["strength"]] * 2
++        self.start = max(2, round(steps * options["start"]))
++        self.stop = min(steps - 1, round(steps * options["end"]))
++        self.last = self.prev = None
++        self.remaining = options["limit"]
++        self.next_index = self.start
++        self.error = 0.0
++
++    def _moving(self, value, stream):
++        return value[:, self.pinned:] if stream == 0 else value
++
++    def _ratio(self, index, stream):
++        times = self.times[stream]
++        return float((times[index] - times[self.last_index]) /
++                     (times[self.last_index] - times[self.prev_index]))
++
++    def observe(self, index, video, audio):
++        if not self.remaining or index >= self.stop - 1:
++            self.prev = self.last = None
++            return
++        opt = self.options
++        if opt["correct"] and self.prev is not None:
++            errors = []
++            for k, velocity in enumerate((video, audio)):
++                last = self._moving(self.last[k], k)
++                actual = self._moving(velocity, k)
++                trend = (last - self._moving(self.prev[k], k)) * self._ratio(index, k)
++                delta = actual - last
++                error = (delta - self.weights[k] * trend).norm() / actual.norm().clamp_min(1e-8)
++                errors.append(error.item())
++                # Fit one scalar per stream, regularized toward the configured strength.
++                energy = trend.square().sum()
++                penalty = opt["ridge"] * energy
++                fit = ((trend * delta).sum() + penalty * opt["strength"]) / (energy + penalty).clamp_min(1e-12)
++                self.weights[k] += opt["ema"] * (fit.clamp(0, 2).item() - self.weights[k])
++            self.error = max(errors)
++            log.info("MAGI-2 LiteCa full %d | relative error V %.4f A %.4f | gain V %.4f A %.4f",
++                     index + 1, *errors, *self.weights)
++        self.prev = self.last
++        if self.prev is not None:
++            self.prev_index = self.last_index
++        self.last_index = index
++        self.last = video.clone(), audio.clone()
++
++    def forecast(self, index):
++        opt = self.options
++        if not self.remaining or not self.next_index <= index < self.stop or index + 1 in opt["anchors"]:
++            return None
++        if opt["candidates"] and index + 1 not in opt["candidates"]:
++            return None
++        if opt["correct"] and opt["error_limit"] and self.error > opt["error_limit"]:
++            log.info("MAGI-2 LiteCa step %d: full (error guard %.4f)", index + 1, self.error)
++            return None
++        if opt["mode"] == "自适应":
++            drift = []
++            for k in range(2):
++                last = self._moving(self.last[k], k)
++                diff = last - self._moving(self.prev[k], k)
++                drift.append((diff.norm() / last.norm().clamp_min(1e-8)).item())
++            log.info("MAGI-2 LiteCa step %d | drift V %.4f A %.4f", index + 1, *drift)
++            if drift[0] >= opt["video_limit"] or drift[1] >= opt["audio_limit"]:
++                return None
++        self.remaining -= 1
++        self.next_index = index + opt["gap"] + 1
++        return tuple(torch.lerp(self.last[k], self.prev[k], -self.weights[k] * self._ratio(index, k))
++                     for k in range(2))
+diff --git a/backend/sampler.py b/backend/sampler.py
+index 7fc713617ce7b13ff52070fcf51d94f69560bf2c..53278434a907e749eb1a43c5fcaec9dd981c196a 100644
+--- a/backend/sampler.py
++++ b/backend/sampler.py
+@@ -13,6 +13,7 @@ import torch
+ from . import GENERATION_FPS, grouped
+ from .data_proxy import References, Sequence
+ from .hourglass import Hourglass, PortraitHourglass, TieredHourglass
++from .liteca import VelocityForecast
+ from .references import ReferenceLatents, reference_token_count, validate_reference_latents
+ from .stream import StreamingTransformer, config
+ 
+@@ -98,7 +99,8 @@ def _unipc(times):
+ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+            first_frame=None, progress=lambda done, total: None, interrupt=lambda: None,
+            *, files=None, session=None, references=None, predict_at=(), adaptive_prediction=False, hourglass_end=0,
+-           portrait_hourglass=False, tiered_hourglass=False, prediction_thresholds=(0.24, 0.24), sampler_name="Euler"):
++           portrait_hourglass=False, tiered_hourglass=False, prediction_thresholds=(0.24, 0.24), sampler_name="Euler",
++           liteca=None, predicted=None):
+     """Joint audio and video denoising with optional clean first-frame and R2V reference conditioning."""
+     if width % 16 or height % 16 or min(width, height) < 32 or steps < 1:
+         raise ValueError("Width and height must be multiples of 16, and steps must be positive")
+@@ -173,6 +175,9 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                 log.warning("MAGI-2 using PyTorch expert projections because %s. Sampling may be slower.", reason)
+         last_skip = -1
+         skipped = 0
++        predictor = None
++        if liteca is not None and liteca["mode"] != "关闭":
++            predictor = VelocityForecast(liteca, steps, vt, at, first_frame is not None)
+         middle = model
+         if hourglass_end >= 2:
+             if tiered_hourglass or portrait_hourglass:
+@@ -188,7 +193,8 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+             if first_frame is not None:
+                 video[:, :1].copy_(first_frame)
+                 times[0] = 0
+-            predict_now = i in predict_at
++            estimate = predictor.forecast(i) if predictor else None
++            predict_now = estimate is not None or i in predict_at
+             if adaptive_prediction and 3 <= i < steps - 2 and i - last_skip >= 3 and skipped < 2:
+                 # Ignore the pinned first frame when measuring velocity drift.
+                 start_frame = int(first_frame is not None)
+@@ -201,7 +207,7 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                          i+1, steps, video_change.item(), audio_change.item(), "predict" if predict_now else "full")
+             if predict_now:
+                 interrupt()
+-                if adaptive_prediction and swap.attention_fn is not None:
++                if (adaptive_prediction or predictor) and swap.attention_fn is not None:
+                     swap.attention_fn.begin_step()
+                 last_skip = i
+                 skipped += 1
+@@ -210,9 +216,14 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                     ratio = float((ts[i] - ts[i-1]) / (ts[i-1] - ts[i-2]))
+                     return torch.lerp(last, prev, -0.5 * ratio)
+ 
+-                v = predict(prev_v, v, vt)
+-                u = predict(prev_u, u, at)
+-                del prev_v, prev_u
++                if estimate is not None:
++                    v, u = estimate
++                else:
++                    v = predict(prev_v, v, vt)
++                    u = predict(prev_u, u, at)
++                    del prev_v, prev_u
++                if predicted is not None:
++                    predicted.append(i + 1)
+                 done += layers
+                 progress(done, steps * layers)
+                 log.info("MAGI-2 predicted step %d/%d from cached velocities", i+1, steps)
+@@ -220,6 +231,8 @@ def sample(root, swap, text, width, height, seconds, fps, steps, seed, device,
+                 if adaptive_prediction and 2 <= i < steps - 3 and i - last_skip >= 2 and skipped < 2:
+                     prev_v, prev_u = v.clone(), u.clone()
+                 v, u = seq.forward(middle if 0 < i < hourglass_end else model, video, times, audio, float(at[i]))
++                if predictor:
++                    predictor.observe(i, v, u)
+                 if i + 2 in predict_at:
+                     prev_v, prev_u = v.clone(), u.clone()
+             if sampler_name == "UniPC2":
+diff --git a/nodes.py b/nodes.py
+index 1063519ef47953af8c486e5ec5e284dae5cf1e3f..e9576b8f8335ee2051d3577fd4c3a86a5ff58310 100644
+--- a/nodes.py
++++ b/nodes.py
+@@ -457,6 +457,7 @@ class MAGI2Sampler:
+             "generation_preset": (["手动", *cls.GENERATION_PRESETS], {
+                 "default": "手动", "lh_presets": cls.GENERATION_PRESETS,
+                 "tooltip": "极速固定预测第 4、7 步。均衡和质量自动判断。三档均使用 Euler 并关闭 Hourglass。选手动可自行调整。"}),
++            "liteca": ("LH_MAGI2_LITECA", {"tooltip": "连接 LH 预测节点后，独立节点接管所有预测参数。采样步数仍由生成预设或手动设置决定。"}),
+         }}
+ 
+     @classmethod
+@@ -489,7 +490,7 @@ class MAGI2Sampler:
+             first_frame=None, ref_latents=None, release_between_stages=True, expert_io="auto",
+             expand_cache=True, attention_mode="nodes", tile_720p=False, predict_one_step=False, predict_steps_4_7=False,
+             adaptive_prediction=False, token_hourglass=False, hourglass_end=0, portrait_hourglass=False, tiered_hourglass=False,
+-            prediction_preset="原版预测", sampler_name="Euler", generation_preset="手动"):
++            prediction_preset="原版预测", sampler_name="Euler", generation_preset="手动", liteca=None):
+         from time import perf_counter
+         from .backend.auto_accel import clip_options
+         from .backend.finish import frame_count, run_stats
+@@ -525,11 +526,14 @@ class MAGI2Sampler:
+         device, interrupt = _prepare(activation_reserve(tokens))
+         grid = (t, height // 16, width // 16)
+         predict_at = ()
+-        if not adaptive_prediction and predict_steps_4_7 and steps >= 8:
++        if liteca is not None:
++            adaptive_prediction = False
++        elif not adaptive_prediction and predict_steps_4_7 and steps >= 8:
+             predict_at = (3, 6)
+         elif not adaptive_prediction and predict_one_step and steps >= 4:
+             predict_at = (max(2, (steps - 1) // 2),)
+         forwards = steps - len(predict_at)
++        predicted = []
+         with clip_options(swap, device, grid, tokens, forwards, first_frame is not None, session is not None,
+                           expert_io=expert_io, expand_cache=expand_cache, attention_mode=attention_mode,
+                           tile_720p=tile_720p) as options:
+@@ -546,11 +550,13 @@ class MAGI2Sampler:
+                 hourglass_end=min(hourglass_end or steps // 2, steps - 1) if token_hourglass else 0,
+                 portrait_hourglass=portrait_hourglass, tiered_hourglass=tiered_hourglass,
+                 prediction_thresholds=self.PREDICTION_PRESETS[prediction_preset], sampler_name=sampler_name,
++                liteca=liteca, predicted=predicted,
+             )
+         if release:
+             self._release("sampling -> decoding")
+         count = frame_count(seconds, fps)
+         stats = run_stats(planned, count, fps, perf_counter() - started)
++        stats.update(steps=steps, predicted=predicted)
+         result = (video, audio, float(fps), audio_stats_path(root), count)
+         return {"ui": {"wf_magi2_run": [stats]}, "result": (result,)}
+ 
+diff --git a/web/controls.js b/web/controls.js
+index 7e56f7ea86344b2fc8e21ca9a153e577c501a0a9..4e62c206d0b138817da381d999de8e1eef689d84 100644
+--- a/web/controls.js
++++ b/web/controls.js
+@@ -39,7 +39,9 @@ export function acceleration(node,root) {
+     let last="";
+     return ()=>{
+         const sampler=findSampler(node);
+-        const steps=Number(value(sampler,"steps"));
++        const upstream=sampler && source(sampler,"steps");
++        const preset=sampler?.constructor.nodeData?.input?.optional?.generation_preset?.[1].lh_presets?.[value(sampler,"generation_preset")];
++        const steps=Number(preset?.[0] ?? (upstream ? value(upstream,"value") : value(sampler,"steps")));
+         const profile=sampler?graphProfile(sampler):null;
+         const on=enabled(node), key=JSON.stringify([on,steps,profile]);
+         if(last===key)return;
+@@ -57,8 +59,8 @@ export function acceleration(node,root) {
+             line.appendChild(part);
+         }
+         desc.textContent=!on?"未选用":profile?.reason || (!sampler || !steps ? "连接采样器后显示计划"
+-            : !active ? "当前步数没有中间步" : "计划 " + (active===steps?"全程":isSage?"首尾":"中间") + " " + active+" 步");
+-        line.title=desc.title=desc.textContent+"。兼容性在采样时检查，实际调用见采样器下方。";
++            : !active ? "当前步数没有中间步" : steps+" 步计划 · " + (active===steps?"全程":isSage?"首尾":"中间") + " " + active+" 步");
++        line.title=desc.title=desc.textContent+"。预测步不执行注意力。实际预测步和注意力调用见采样器下方。";
+     };
+ }
+ 
+@@ -131,6 +133,8 @@ export function sampling(node,root) {
+             if(stats.tiles)used.push("分块");
+             const transfer=stats.io==="keep_cache"?"跨片缓存":stats.io==="standard"?"常规读取":stats.read_gb>0?"专家直读":"自动读取";
+             const details=[transfer];
++            if (stats.predicted) details.unshift("完整 "+(stats.steps-stats.predicted.length)+"/"+stats.steps+" 步"+
++                (stats.predicted.length?" · 预测 "+stats.predicted.join("、"):""));
+             if(stats.fast_cpus) details.push("性能核 ×"+stats.fast_cpus+" 线程");
+             if(stats.expert_rows) details.push(stats.expert_rows+" 行/批上限");
+             actual.textContent="上次　"+used.join(" / ")+"\n"+details.join(" · ");
+diff --git a/web/wf_magi2.js b/web/wf_magi2.js
+index 3879d0cedf77233b5d496f50c63a698a57bb364b..6b139e3ef4828709578248257f0d7a4b431fa384 100644
+--- a/web/wf_magi2.js
++++ b/web/wf_magi2.js
+@@ -1,6 +1,6 @@
+ import { app } from "../../scripts/app.js";
+ import { api } from "../../scripts/api.js";
+-import { control, idOf } from "./graph.js";
++import { control, idOf, source } from "./graph.js";
+ import { materials } from "./materials.js";
+ import { acceleration, sampling } from "./controls.js";
+ 
+@@ -17,15 +17,23 @@ const labels = {
+     predict_one_step:"预测中间一步", predict_steps_4_7:"预测第 4、7 步", adaptive_prediction:"自适应预测",
+     token_hourglass:"Hourglass 合并", hourglass_end:"合并截止步",
+     portrait_hourglass:"人像细节保护", tiered_hourglass:"分级合并", prediction_preset:"预测预设", sampler_name:"采样器",
+-    generation_preset:"生成预设",
++    generation_preset:"生成预设", liteca:"LiteCa 独立预测",
+     text_encoder:"文本模型", vae:"视觉编码", audio_decoder:"声音模型", video_decoder:"视频解码",
+     tile_size:"解码块大小", images:"图像", prompt:"提示词"
+ };
+ let presets;
++const predictionFields=new Set(["predict_one_step","predict_steps_4_7","adaptive_prediction","prediction_preset"]);
++function refreshPlans(node) {
++    for(let i=0; i<10 && node; i++) {
++        memo.get(node)?.();
++        node=source(node,"model");
++    }
++}
+ function syncPreset(node) {
+     const preset=control(node,"generation_preset");
+     if (!preset || !presets) return;
+     const selected=presets[preset.value];
++    const external=!!source(node,"liteca");
+     const [steps,fixed,prediction_preset]=selected || [];
+     const fields={steps,predict_one_step:false,predict_steps_4_7:fixed,adaptive_prediction:!fixed,
+         token_hourglass:false,hourglass_end:0,portrait_hourglass:false,tiered_hourglass:false,
+@@ -33,9 +41,11 @@ function syncPreset(node) {
+     for (const [key,value] of Object.entries(fields)) {
+         const widget=control(node,key);
+         if (!widget) continue;
+-        widget.disabled=!!selected;
++        widget.disabled=!!selected || (external && predictionFields.has(key));
++        if (predictionFields.has(key)) widget.label=external?"独立节点控制 · "+labels[key]:labels[key];
+         if (selected) widget.value=value;
+     }
++    refreshPlans(node);
+     node.setDirtyCanvas?.(true,true);
+ }
+ const memo=new WeakMap();
+@@ -178,6 +188,13 @@ app.registerExtension({
+         nodeType.prototype.onWidgetChanged=function(name,...args) {
+             const result=changed?.call(this,name,...args);
+             if (name==="generation_preset") syncPreset(this);
++            if (name==="steps") refreshPlans(this);
++            return result;
++        };
++        const connected=nodeType.prototype.onConnectionsChange;
++        nodeType.prototype.onConnectionsChange=function(type,slot,...args) {
++            const result=connected?.call(this,type,slot,...args);
++            if (type===1 && this.inputs?.[slot]?.name==="liteca") queueMicrotask(()=>syncPreset(this));
+             return result;
+         };
+     },
+@@ -187,7 +204,10 @@ app.registerExtension({
+         if (idOf(node)==="WFMAGI2Sampler") syncPreset(node);
+     },
+     afterConfigureGraph() {
+-        for (const node of app.graph?._nodes||[]) memo.get(node)?.();
++        for (const node of app.graph?._nodes||[]) {
++            if (idOf(node)==="WFMAGI2Sampler") syncPreset(node);
++            else memo.get(node)?.();
++        }
+     },
+     setup() {
+         api.addEventListener("executed",event=>{

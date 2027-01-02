@@ -2,7 +2,7 @@
 
 [English](README.md) · [示例工作流](example_workflows/) · [H3 导演台指南](MINIMAX_H3_DIRECTOR.md) · [更新日志](CHANGELOG_CN.md)
 
-**[MAGI-2 三档工作流与安装](MAGI2/README.md)** · [工作流 JSON](example_workflows/LH-MAGI2-v1.0.json) · 极速、均衡、质量三档均采用 Euler，支持 LiteCa 类跨步预测。Hourglass 仍为实验功能，默认关闭。
+**[MAGI-2 导演台 v2.1](example_workflows/LH-MAGI2-Director-v2.1.json)** · [安装与升级](MAGI2/README.md) · 全片时间线、共享素材库与独立预测节点。默认 Euler 10 步，预测第 3、5、7 步。两组 RTX 5090 测试节省约 27%–28% 采样时间。
 
 > MAGI-2 非官方修改版仅供非商业用途。Copyright © 2026 SANDAI PTE. LIMITED. All rights reserved. 使用及分发须遵守 [MAGI 完整协议](MAGI2/LICENSE) 和 [NOTICE](MAGI2/NOTICE)，包括附录 1、商业使用须事先书面授权、第四节分发条件及第五节第 2 款模型训练限制。
 
